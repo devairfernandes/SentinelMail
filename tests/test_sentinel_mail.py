@@ -261,6 +261,40 @@ class TestSentinelMail(unittest.TestCase):
             self.assertEqual(r_dns.status_code, 200)
             self.assertEqual(r_dns.json()[0]["score"], 100)
 
+    def test_deleted_email_never_returns_on_resend_sync(self):
+        self._login()
+        fake_list = [{"id": "re_del_777", "message_id": "<del-777@example.com>"}]
+        fake_parsed = {
+            "sender": "bot@example.com",
+            "recipient": "admin@sentineldns.net",
+            "recipients": ["admin@sentineldns.net"],
+            "subject": "Email para deletar",
+            "message_id": "<del-777@example.com>",
+            "resend_id": "re_del_777",
+            "body_text": "Ola",
+            "body_html": "<p>Ola</p>",
+            "attachments": [],
+        }
+        with patch("mail_transport.list_resend_received_emails", return_value=fake_list), patch(
+            "mail_transport.fetch_resend_received_email", return_value=fake_parsed
+        ):
+            r1 = self.client.post("/api/inbound/sync")
+            self.assertEqual(r1.json()["imported"], 1)
+
+            inb = self.client.get("/api/emails?folder=inbox").json()
+            self.assertEqual(len(inb), 1)
+            eid = inb[0]["id"]
+
+            # Move to trash and empty trash permanently
+            self.client.patch(f"/api/emails/{eid}", json={"folder": "trash"})
+            self.client.post("/api/trash/empty", json={})
+            self.assertEqual(len(self.client.get("/api/emails?folder=trash").json()), 0)
+
+            # Re-syncing MUST NOT bring back the deleted email!
+            r2 = self.client.post("/api/inbound/sync")
+            self.assertEqual(r2.json()["imported"], 0)
+            self.assertEqual(len(self.client.get("/api/emails?folder=inbox").json()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

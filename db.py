@@ -438,6 +438,11 @@ def init_db(db_path: Path | None = None) -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS deleted_emails (
+                key TEXT PRIMARY KEY,
+                deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
         _migrate_schema(conn)
@@ -611,6 +616,31 @@ def get_folder_counts(conn: sqlite3.Connection, user: sqlite3.Row | dict[str, An
     return result
 
 
+def record_deleted_email(conn: sqlite3.Connection, resend_id: str | None = None, message_id: str | None = None) -> None:
+    """Registra tombstone de e-mail excluído definitivamente para nunca voltar na sincronização."""
+    now = now_utc_str()
+    if resend_id:
+        conn.execute(
+            "INSERT OR IGNORE INTO deleted_emails (key, deleted_at) VALUES (?, ?)",
+            (f"resend:{resend_id.strip()}", now),
+        )
+    if message_id:
+        conn.execute(
+            "INSERT OR IGNORE INTO deleted_emails (key, deleted_at) VALUES (?, ?)",
+            (f"mid:{message_id.strip()}", now),
+        )
+
+
+def is_email_deleted(conn: sqlite3.Connection, resend_id: str | None = None, message_id: str | None = None) -> bool:
+    if resend_id:
+        if conn.execute("SELECT 1 FROM deleted_emails WHERE key = ?", (f"resend:{resend_id.strip()}",)).fetchone():
+            return True
+    if message_id:
+        if conn.execute("SELECT 1 FROM deleted_emails WHERE key = ?", (f"mid:{message_id.strip()}",)).fetchone():
+            return True
+    return False
+
+
 def store_inbound_email(
     conn: sqlite3.Connection,
     sender: str,
@@ -654,6 +684,9 @@ def store_inbound_email(
         mailbox_id = mid
     else:
         mailbox_id = row["id"]
+
+    if is_email_deleted(conn, resend_id=resend_id, message_id=message_id):
+        return ""
 
     if resend_id:
         existing = conn.execute(

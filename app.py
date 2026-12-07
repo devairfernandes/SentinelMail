@@ -37,6 +37,17 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
+            "img-src 'self' data: https:; "
+            "connect-src 'self'; "
+            "frame-ancestors 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        )
         return resp
 
 
@@ -71,7 +82,24 @@ async def login_page(request: Request):
 
 
 async def health_route(request: Request):
-    return JSONResponse({"status": "online", "service": "SentinelMail", "version": "3.0.0"})
+    return JSONResponse({"status": "online", "service": "SentinelMail", "version": "3.1.0"})
+
+
+async def privacy_page(request: Request):
+    with db.get_conn() as conn:
+        branding = db.get_branding(conn)
+    return HTMLResponse(ui.render_privacy_html(brand_name=branding["brand_name"], brand_color=branding["brand_color"]))
+
+
+async def security_txt_route(request: Request):
+    body = (
+        "Contact: mailto:security@sentineldns.net\n"
+        "Contact: mailto:dpo@sentineldns.net\n"
+        "Expires: 2027-12-31T23:59:59.000Z\n"
+        "Preferred-Languages: pt-BR, en\n"
+        "Canonical: https://mail.sentineldns.net/.well-known/security.txt\n"
+    )
+    return Response(content=body, media_type="text/plain; charset=utf-8")
 
 
 async def manifest_route(request: Request):
@@ -739,6 +767,7 @@ async def api_email_detail(request: Request):
             return JSONResponse({"success": True})
 
         if request.method == "DELETE":
+            db.record_deleted_email(conn, resend_id=row["resend_id"], message_id=row["message_id"])
             conn.execute("DELETE FROM emails WHERE id = ?", (email_id,))
             conn.commit()
             return JSONResponse({"success": True})
@@ -784,7 +813,7 @@ async def api_emails_bulk(request: Request):
 
         allowed_mboxes = {m["id"] for m in db.list_accessible_mailboxes(conn, user)}
         ph_ids = ",".join("?" for _ in ids)
-        rows = conn.execute(f"SELECT id, mailbox_id, sender, labels_json FROM emails WHERE id IN ({ph_ids})", ids).fetchall()
+        rows = conn.execute(f"SELECT id, mailbox_id, sender, labels_json, resend_id, message_id FROM emails WHERE id IN ({ph_ids})", ids).fetchall()
         valid_rows = [r for r in rows if r["mailbox_id"] in allowed_mboxes]
         valid_ids = [r["id"] for r in valid_rows]
         if not valid_ids:
@@ -802,6 +831,8 @@ async def api_emails_bulk(request: Request):
         elif action in db.VALID_FOLDERS:
             conn.execute(f"UPDATE emails SET folder = ? WHERE id IN ({ph})", [action, *valid_ids])
         elif action == "delete":
+            for r in valid_rows:
+                db.record_deleted_email(conn, resend_id=r["resend_id"], message_id=r["message_id"])
             conn.execute(f"DELETE FROM emails WHERE id IN ({ph})", valid_ids)
         elif action == "label":
             lbl_id = str(body.get("label_id") or "").strip()
@@ -883,6 +914,12 @@ async def api_empty_trash(request: Request):
         if not allowed_ids:
             return JSONResponse({"success": True, "deleted": 0})
         ph = ",".join("?" for _ in allowed_ids)
+        trash_rows = conn.execute(
+            f"SELECT resend_id, message_id FROM emails WHERE folder = 'trash' AND mailbox_id IN ({ph})",
+            allowed_ids,
+        ).fetchall()
+        for tr in trash_rows:
+            db.record_deleted_email(conn, resend_id=tr["resend_id"], message_id=tr["message_id"])
         cur = conn.execute(f"DELETE FROM emails WHERE folder = 'trash' AND mailbox_id IN ({ph})", allowed_ids)
         conn.commit()
         return JSONResponse({"success": True, "deleted": cur.rowcount})
@@ -1288,14 +1325,19 @@ async def api_inbound_sync(request: Request):
         imported = 0
         for item in items:
             rid = str(item.get("id") or "").strip()
+            mid_hdr = str(item.get("message_id") or "").strip() or None
             if not rid:
+                continue
+            if db.is_email_deleted(conn, resend_id=rid, message_id=mid_hdr):
                 continue
             exists = conn.execute("SELECT 1 FROM emails WHERE resend_id = ? LIMIT 1", (rid,)).fetchone()
             if exists:
                 continue
+            if mid_hdr and conn.execute("SELECT 1 FROM emails WHERE message_id = ? LIMIT 1", (mid_hdr,)).fetchone():
+                continue
             try:
                 parsed = mail_transport.fetch_resend_received_email(rid)
-                created = _ingest_resend_email_dict(conn, parsed)
+                created = [x for x in _ingest_resend_email_dict(conn, parsed) if x]
                 imported += len(created)
             except Exception:
                 continue
@@ -1307,6 +1349,8 @@ def create_app() -> Starlette:
     routes = [
         Route("/", home_page, methods=["GET"]),
         Route("/login", login_page, methods=["GET"]),
+        Route("/privacidade", privacy_page, methods=["GET"]),
+        Route("/.well-known/security.txt", security_txt_route, methods=["GET"]),
         Route("/health", health_route, methods=["GET"]),
         Route("/manifest.json", manifest_route, methods=["GET"]),
         Route("/icon.svg", icon_svg_route, methods=["GET"]),

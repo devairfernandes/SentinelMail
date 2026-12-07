@@ -1,27 +1,49 @@
-# ✉️ SentinelMail
+<div align="center">
 
-Webmail corporativo self-hosted, leve e completo em **Python (Starlette + SQLite)** com suporte a múltiplos domínios, caixas compartilhadas, **Escudo Anti-Phishing/BEC**, **Leitor Visual de Relatórios DMARC**, **Co-Piloto de IA Gratuita**, **Regras Automáticas**, **Adiar (Snooze)**, **Saúde DNS** e **PWA instalável**.
+<img src="./assets/hero-sentinelmail.svg" alt="SentinelMail — Self-Hosted Corporate Webmail" width="100%" />
 
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)
+<br/>
+
+[![CI](https://github.com/devairfernandes/SentinelMail/actions/workflows/ci.yml/badge.svg)](https://github.com/devairfernandes/SentinelMail/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](./LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-10b981?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
+[![Starlette](https://img.shields.io/badge/Starlette-SQLite-818cf8?style=for-the-badge)](https://www.starlette.io/)
+
+**Webmail corporativo self-hosted, leve e completo em Python (Starlette + SQLite) com suporte a múltiplos domínios, caixas compartilhadas, Escudo Anti-Phishing/BEC, Leitor Visual de DMARC, Saúde DNS, Co-Piloto de IA Gratuita e PWA instalável.**
+
+</div>
+
+---
+
+## 🧠 Arquitetura do Fluxo de E-mail
+
+```mermaid
+flowchart LR
+    IN["📥 Resend Webhook / Cloudflare Email Routing"] --> DB["🗄️ SQLite + Anexos"]
+    DB --> SHIELD["🛡️ Escudo Anti-Phishing / BEC & DMARC XML"]
+    SHIELD --> UI["💻 Webmail PWA (Ctrl+K, Snooze, Threads)"]
+    UI --> AI["🤖 Co-Piloto Multi-LLM (Groq / OpenRouter / Gemini)"]
+    UI --> OUT["📤 Resend API / SMTP Outbound"]
+    API["🔌 POST /api/v1/send (Bearer SHA-256)"] --> OUT
+```
 
 ---
 
 ## ✨ Recursos Principais
 
 - **📥 Entrada & 📤 Saída Completas:**
-  - Recebimento via **Resend Inbound Webhook** (validação Svix `whsec_...`), **Cloudflare Email Routing Worker** (`HMAC-SHA256` v1/v2) e botão de sincronização manual.
+  - Recebimento via **Resend Inbound Webhook** (validação Svix `whsec_...`), **Cloudflare Email Routing Worker** (`HMAC-SHA256` v1/v2) e sincronização manual.
   - Envio via **Resend API** ou **SMTP** com suporte a `CC`, `CCO`, `Reply-To`, múltiplos anexos e assinatura automática por caixa.
 - **🛡️ Segurança & Entregabilidade:**
   - **Escudo Anti-Phishing/BEC:** detecta domínios sósias da sua marca, `Reply-To` divergente e iscas financeiras, com bloqueio de remetente em 1 clique.
-  - **Leitor DMARC:** decodifica anexos `.xml`, `.zip` e `.gz` em tabela visual com `%` de autenticação **SPF/DKIM** e IPs de origem.
+  - **Leitor Visual DMARC:** decodifica anexos `.xml`, `.zip` e `.gz` em tabela visual com `%` de autenticação **SPF/DKIM** e IPs de origem.
   - **Saúde DNS:** verificação ao vivo de **MX, SPF, DKIM e DMARC** via DNS-over-HTTPS.
 - **⚡ Produtividade & IA:**
   - **Co-Piloto Multi-LLM (Grátis):** resumir e-mails, gerar resposta pronta e revisar rascunhos usando Groq, OpenRouter (`:free`), Gemini ou NVIDIA NIM.
   - **Pastas & Organização:** Entrada, Favoritos, Rascunhos, Adiados (*Snooze*), Caixa de Envio, Arquivo, Spam, Lixeira, Etiquetas coloridas e Modelos Rápidos.
   - **UX Moderna:** Paleta de comandos (`Ctrl + K`), atalhos de teclado (`c`, `j`/`k`, `r`, `e`, `#`), ações em lote e **PWA instalável** para Desktop e Mobile.
 - **🔌 API Transacional (`POST /api/v1/send`):**
-  - Autenticação via `Authorization: Bearer <API_KEY>` (SHA-256) para integrar sistemas externos.
+  - Autenticação via `Authorization: Bearer <API_KEY>` (`SHA-256`) para integrar sistemas externos.
 
 ---
 
@@ -44,7 +66,7 @@ cp .env.example .env
 python app.py
 ```
 
-Acesse `http://localhost:3457` (ou configure um proxy reverso Nginx/Cloudflare Tunnel).
+Acesse `http://localhost:3457` (ou exponha via proxy reverso Nginx / Cloudflare Tunnel).
 
 ---
 
@@ -56,6 +78,21 @@ python -m unittest discover -s tests -v
 
 ---
 
+## 📁 Estrutura do Projeto
+
+```text
+SentinelMail/
+├── app.py                      # Servidor Starlette, rotas Webmail, Webhooks & API v1
+├── db.py                       # Camada SQLite, caixas, threads, regras, etiquetas e API keys
+├── mail_transport.py           # Envio/recebimento via Resend, SMTP & Cloudflare Routing
+├── security_ai.py              # Escudo Anti-Phishing/BEC, parser DMARC XML, DNS Health & IA
+├── ui.py                       # Interface Webmail PWA completa + atalhos + paleta Ctrl+K
+├── tests/test_sentinel_mail.py # Suíte de testes automatizados
+└── .github/workflows/ci.yml    # CI GitHub Actions (py_compile + unittest)
+```
+
+---
+
 ## 📄 Licença
 
-Distribuído sob a licença **MIT**. Veja [LICENSE](LICENSE) para mais detalhes.
+Distribuído sob a licença **MIT**. Veja [LICENSE](./LICENSE) para mais detalhes.
