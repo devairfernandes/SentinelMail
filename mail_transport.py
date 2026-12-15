@@ -303,6 +303,53 @@ def list_resend_received_emails(limit: int = 25, api_key: str | None = None) -> 
         return data if isinstance(data, list) else []
 
 
+def get_resend_accounts() -> list[dict[str, Any]]:
+    """Carrega pool de contas Resend a partir de RESEND_API_KEY e RESEND_API_KEY_2..5."""
+    accounts: list[dict[str, Any]] = []
+    k1 = os.getenv("RESEND_API_KEY", "").strip()
+    if k1:
+        d1 = [x.strip().lower() for x in os.getenv("RESEND_DOMAINS", "").split(",") if x.strip()]
+        accounts.append({"name": "Resend #1", "api_key": k1, "domains": d1, "fallback_domain": d1[0] if d1 else ""})
+
+    for idx in range(2, 10):
+        kn = os.getenv(f"RESEND_API_KEY_{idx}", "").strip()
+        if not kn:
+            continue
+        raw_doms = os.getenv(f"RESEND_DOMAIN_{idx}", "") or os.getenv(f"RESEND_DOMAINS_{idx}", "")
+        dn = [x.strip().lower() for x in raw_doms.split(",") if x.strip()]
+        accounts.append(
+            {
+                "name": f"Resend #{idx}",
+                "api_key": kn,
+                "domains": dn,
+                "fallback_domain": dn[0] if dn else "",
+            }
+        )
+    return accounts
+
+
+def get_resend_pool_status() -> dict[str, Any]:
+    accs = get_resend_accounts()
+    return {
+        "accounts_count": len(accs),
+        "estimated_daily_limit": len(accs) * 100,
+        "accounts": [
+            {"name": a["name"], "domains": a["domains"], "prefix": a["api_key"][:8] + "..."}
+            for a in accs
+        ],
+    }
+
+
+def _rewrite_from_for_domain(from_addr: str, target_domain: str) -> tuple[str, str]:
+    """Reescreve From para um domínio verificado na conta de failover mantendo Display Name e retornando o email original."""
+    disp, addr = email.utils.parseaddr(from_addr or "")
+    addr = (addr or "").strip().lower()
+    local_part = addr.split("@", 1)[0] if "@" in addr else "noreply"
+    new_addr = f"{local_part}@{target_domain}"
+    new_from = email.utils.formataddr((disp or local_part, new_addr))
+    return new_from, addr
+
+
 def send_outbound_email(
     from_addr: str,
     to_addr: str | list[str],
@@ -315,8 +362,8 @@ def send_outbound_email(
     in_reply_to: str = "",
     attachments: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
-    """Envia e-mail com suporte a CC, BCC, Reply-To e Anexos usando RESEND_API_KEY ou SMTP_URL."""
-    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    """Envia e-mail com pool multi-conta Resend (roteamento por domínio + failover automático em 429) ou SMTP."""
+    accounts = get_resend_accounts()
     smtp_url = os.getenv("SMTP_URL", "").strip()
 
     to_list = _split_addresses(to_addr)
@@ -345,10 +392,32 @@ def send_outbound_email(
         if raw_bytes:
             norm_attachments.append({"filename": fname, "content_type": ctype, "data": raw_bytes})
 
-    if resend_key:
-        try:
+    if accounts:
+        _, orig_email = email.utils.parseaddr(from_addr or "")
+        orig_dom = orig_email.split("@", 1)[1].lower() if "@" in orig_email else ""
+
+        # Ordena pool: conta que possui exatamente orig_dom vai primeiro; demais entram como failover
+        ordered: list[tuple[dict[str, Any], bool]] = []
+        for acc in accounts:
+            if orig_dom and orig_dom in acc["domains"]:
+                ordered.append((acc, False))
+        for acc in accounts:
+            if not any(a[0]["name"] == acc["name"] for a in ordered):
+                # Conta sem domains definidos (ex: conta principal default) tenta direto primeiro se for #1
+                needs_rewrite = bool(acc["domains"] and orig_dom not in acc["domains"])
+                ordered.append((acc, needs_rewrite))
+
+        last_err = ""
+        for idx, (acc, needs_rewrite) in enumerate(ordered):
+            send_from = from_addr
+            send_reply_to = reply_to
+            if needs_rewrite and acc["fallback_domain"]:
+                send_from, orig_clean = _rewrite_from_for_domain(from_addr, acc["fallback_domain"])
+                if not send_reply_to and orig_clean:
+                    send_reply_to = orig_clean
+
             payload: dict[str, Any] = {
-                "from": from_addr,
+                "from": send_from,
                 "to": to_list,
                 "subject": subject or "(Sem assunto)",
                 "html": body_html or f"<pre>{html_lib.escape(body_text)}</pre>",
@@ -359,8 +428,8 @@ def send_outbound_email(
                 payload["cc"] = cc_list
             if bcc_list:
                 payload["bcc"] = bcc_list
-            if reply_to:
-                payload["reply_to"] = reply_to
+            if send_reply_to:
+                payload["reply_to"] = send_reply_to
             if in_reply_to:
                 payload["headers"] = {"In-Reply-To": in_reply_to, "References": in_reply_to}
             if norm_attachments:
@@ -372,20 +441,29 @@ def send_outbound_email(
                     for a in norm_attachments
                 ]
 
-            with httpx.Client(timeout=25.0) as client:
-                r = client.post(
-                    "https://api.resend.com/emails",
-                    headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
-                    json=payload,
-                )
-            if 200 <= r.status_code < 300:
-                rid = r.json().get("id", "ok")
-                return True, f"Enviado via Resend ({rid})"
-            if not smtp_url:
-                return False, f"Resend HTTP {r.status_code}: {r.text[:200]}"
-        except Exception as e:
-            if not smtp_url:
-                return False, f"Erro Resend: {e}"
+            try:
+                with httpx.Client(timeout=25.0) as client:
+                    r = client.post(
+                        "https://api.resend.com/emails",
+                        headers={"Authorization": f"Bearer {acc['api_key']}", "Content-Type": "application/json"},
+                        json=payload,
+                    )
+                if 200 <= r.status_code < 300:
+                    rid = r.json().get("id", "ok")
+                    via_note = f"failover {acc['name']}" if idx > 0 else acc["name"]
+                    return True, f"Enviado via {via_note} ({rid})"
+                last_err = f"{acc['name']} HTTP {r.status_code}: {r.text[:160]}"
+                # Em 429 (cota diária), 403 ou 5xx, tenta próxima conta do pool
+                if r.status_code in (429, 403, 500, 502, 503, 504):
+                    continue
+                if not smtp_url:
+                    return False, last_err
+            except Exception as e:
+                last_err = f"Erro {acc['name']}: {e}"
+                continue
+
+        if not smtp_url:
+            return False, last_err or "Falha em todas as contas Resend."
 
     if smtp_url:
         try:

@@ -1003,10 +1003,39 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       margin: 12px 22px 0; padding: 14px 17px; border-radius: 12px; background: rgba(168,85,247,0.085);
       border: 1px solid rgba(168,85,247,0.3); font-size: 12.8px; line-height: 1.58; color: #f3e8ff;
     }
-    .att-bar { padding: 9px 22px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; flex-wrap: wrap; }
+    .att-bar { padding: 12px 22px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; background: rgba(10,15,27,0.45); }
+    .att-bar-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+    .att-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+    .att-card {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 11px;
+      background: #0a101d; border: 1px solid var(--border-strong); max-width: 280px; min-width: 205px;
+      transition: border-color 0.16s, background 0.16s;
+    }
+    .att-card:hover { border-color: rgba(56,189,248,0.42); background: #0e1627; }
+    .att-card.danger { border-color: rgba(239,68,68,0.48); background: rgba(239,68,68,0.08); }
+    .att-thumb {
+      width: 40px; height: 40px; border-radius: 7.5px; object-fit: cover; flex-shrink: 0;
+      border: 1px solid var(--border); background: #05080f; cursor: pointer;
+    }
+    .att-ext {
+      width: 40px; height: 40px; border-radius: 7.5px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+      font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; letter-spacing: 0.03em; cursor: pointer;
+    }
+    .att-ext.pdf { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
+    .att-ext.zip { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); }
+    .att-ext.doc { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.35); }
+    .att-ext.gen { background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.3); }
+    .att-ext.risk { background: rgba(239,68,68,0.25); color: #fecaca; border: 1px solid rgba(239,68,68,0.6); }
+    .att-info { min-width: 0; flex: 1; }
+    .att-name { font-size: 12px; font-weight: 600; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .att-meta { font-size: 10.5px; color: var(--dim); margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+    .att-actions { display: flex; gap: 4px; flex-shrink: 0; }
     .att-chip {
       font-size: 12px; padding: 5px 11px; border-radius: 8px; background: rgba(56,189,248,0.085);
       border: 1px solid rgba(56,189,248,0.24); color: #e0f2fe; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .compose-dropzone.drop-active {
+      border-color: var(--accent) !important; box-shadow: 0 0 0 3px rgba(56,189,248,0.22);
     }
     .thread-bar { margin: 10px 22px 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--muted); }
     .read-body { flex: 1; padding: 14px 22px 20px; display: flex; flex-direction: column; min-height: 380px; }
@@ -1243,7 +1272,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
 
   <!-- COMPOSE MODAL -->
   <div class="modal-bg" id="composeModal">
-    <form class="modal" onsubmit="sendEmail(event)">
+    <form class="modal compose-dropzone" id="composeForm" onsubmit="sendEmail(event)" ondragover="handleComposeDragOver(event)" ondragleave="handleComposeDragLeave(event)" ondrop="handleComposeDrop(event)">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <strong style="font-size:15.5px;" id="composeTitle">Nova Mensagem</strong>
         <div style="display:flex;gap:6px;align-items:center;">
@@ -1297,14 +1326,35 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
         </label>
       </div>
 
-      <div id="composeEditor" class="rich-editor" contenteditable="true"></div>
-      <div id="composeAttList" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+      <div id="composeEditor" class="rich-editor" contenteditable="true" onpaste="handleComposePaste(event)"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div id="composeAttList" style="display:flex;gap:6px;flex-wrap:wrap;flex:1;"></div>
+        <span id="composeAttQuota" class="mono" style="font-size:11px;color:var(--dim);">Arraste arquivos ou cole prints (Ctrl+V)</span>
+      </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <button type="button" class="btn btn-ghost" onclick="saveDraft()">Salvar Rascunho</button>
         <button type="submit" class="btn btn-primary" id="sendBtn">Enviar Mensagem</button>
       </div>
     </form>
+  </div>
+
+  <!-- ATTACHMENT PREVIEW LIGHTBOX MODAL -->
+  <div class="modal-bg" id="attPreviewModal" onclick="if(event.target===this)closeAttPreview()">
+    <div class="modal" style="max-width:940px;height:86vh;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div style="min-width:0;">
+          <strong id="attPreviewTitle" style="font-size:14.5px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Visualizar Anexo</strong>
+          <span id="attPreviewMeta" class="mono" style="font-size:11px;color:var(--dim);"></span>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <a id="attPreviewDlBtn" class="btn btn-primary" href="#" download>Baixar Arquivo</a>
+          <a id="attPreviewTabBtn" class="btn btn-ghost" href="#" target="_blank">Abrir Aba</a>
+          <button type="button" class="btn btn-ghost btn-icon" onclick="closeAttPreview()">✕</button>
+        </div>
+      </div>
+      <div id="attPreviewBody" style="flex:1;min-height:0;border-radius:10px;border:1px solid var(--border);background:#05080f;overflow:auto;display:flex;align-items:center;justify-content:center;"></div>
+    </div>
   </div>
 
   <!-- COMMAND PALETTE (Ctrl+K) -->
@@ -1890,12 +1940,28 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       await Promise.all([loadEmails(true), loadStats()]);
     }
 
-    function buildEmailIframeDoc(rawHtml, rawText) {
+    let allowRemoteImagesForId = null;
+
+    function hasRemoteImages(rawHtml) {
+      if (!rawHtml) return false;
+      return /<(?:img|source|video)[^>]+(?:src|srcset)=["']?https?:/i.test(rawHtml) || /url\(\s*["']?https?:/i.test(rawHtml);
+    }
+
+    function buildEmailIframeDoc(rawHtml, rawText, allowRemote = false) {
       const bodyContent = rawHtml || `<pre style="white-space:pre-wrap;font-family:sans-serif;">${esc(rawText || '')}</pre>`;
+      const csp = allowRemote
+        ? "default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: https: http:; font-src data: https:;"
+        : "default-src 'none'; style-src 'unsafe-inline'; img-src data: cid:; font-src data:;";
       const themeCss = darkReaderFrame
         ? `body{background:#0b101c;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;line-height:1.62;word-break:break-word;} a{color:#38bdf8;} blockquote{border-left:3px solid #334155;margin:10px 0;padding-left:12px;color:#94a3b8;}`
         : `body{background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;line-height:1.62;word-break:break-word;} img{max-width:100%;height:auto;} blockquote{border-left:3px solid #cbd5e1;margin:10px 0;padding-left:12px;color:#475569;}`;
-      return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${themeCss}</style></head><body>${bodyContent}</body></html>`;
+      return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${themeCss}</style></head><body>${bodyContent}</body></html>`;
+    }
+
+    function enableRemoteImagesForSelected() {
+      if (!selectedEmail) return;
+      allowRemoteImagesForId = selectedEmail.id;
+      renderSelectedEmailPane();
     }
 
     function toggleReaderTheme() {
@@ -1979,14 +2045,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
         `;
       }
 
-      const attHtml = atts.length ? `
-        <div class="att-bar">
-          ${atts.map(a => a.id
-            ? `<a class="att-chip" href="/api/attachments/${encodeURIComponent(a.id)}" target="_blank">${IC.clip} ${esc(a.filename)} <span style="opacity:0.7;">(${fmtSize(a.size)})</span></a>`
-            : `<span class="att-chip">${IC.clip} ${esc(a.filename)} (${fmtSize(a.size)})</span>`
-          ).join('')}
-        </div>
-      ` : '';
+      const attHtml = atts.length ? renderAttachmentsSection(e.id, atts) : '';
 
       const siblings = e.thread_messages || [];
       const threadHtml = siblings.length > 1 ? `
@@ -2055,12 +2114,18 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
           </div>
         </div>
         ${secBannerHtml}
+        ${(hasRemoteImages(e.body_html) && allowRemoteImagesForId !== e.id) ? `
+          <div style="margin:0 18px 10px;padding:9px 13px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.24);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
+            <span style="color:#cbd5e1;">Imagens externas bloqueadas por padrão para evitar rastreamento de abertura.</span>
+            <button class="btn btn-ghost" style="padding:5px 10px;font-size:11.5px;" onclick="enableRemoteImagesForSelected()">Carregar imagens externas</button>
+          </div>
+        ` : ''}
         <div id="aiSummarySlot"></div>
         ${dmarcHtml}
         ${threadHtml}
         ${attHtml}
         <div class="read-body">
-          <iframe class="read-frame" style="background:${darkReaderFrame ? '#0b101c' : '#ffffff'};" sandbox="" srcdoc="${esc(buildEmailIframeDoc(e.body_html, e.body_text))}"></iframe>
+          <iframe class="read-frame" style="background:${darkReaderFrame ? '#0b101c' : '#ffffff'};" sandbox="" srcdoc="${esc(buildEmailIframeDoc(e.body_html, e.body_text, allowRemoteImagesForId === e.id))}"></iframe>
         </div>
       `;
     }
@@ -2320,8 +2385,108 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       openCompose({title: 'Encaminhar Mensagem', mailbox_id: selectedEmail.mailbox_id, subject: subj, html: quote});
     }
 
-    function handleFileSelect(ev) {
-      Array.from(ev.target.files || []).forEach(file => {
+    const DANGEROUS_ATT_RE = /\.(exe|bat|cmd|scr|vbs|js|jse|msi|ps1|lnk|iso|hta|html|htm|svg)$/i;
+    const DOUBLE_EXT_RE = /\.(pdf|docx?|xlsx?|png|jpg|zip)\.(exe|bat|scr|js|vbs|cmd|ps1|lnk)$/i;
+
+    function classifyAttachment(a) {
+      const fn = String(a.filename || 'anexo');
+      const ct = String(a.content_type || '').toLowerCase();
+      const ext = (fn.includes('.') ? fn.split('.').pop() : '').toUpperCase().slice(0, 5) || 'FILE';
+      const isDanger = DANGEROUS_ATT_RE.test(fn) || DOUBLE_EXT_RE.test(fn);
+      const isImg = !isDanger && (ct.startsWith('image/') && !ct.includes('svg') || /\.(png|jpe?g|gif|webp)$/i.test(fn));
+      const isPdf = !isDanger && (ct === 'application/pdf' || /\.pdf$/i.test(fn));
+      const isText = !isDanger && (ct.startsWith('text/') || ct === 'application/json' || ct === 'application/xml' || /\.(txt|csv|json|xml|log|md)$/i.test(fn));
+      const isZip = /\.(zip|gz|tar|rar|7z)$/i.test(fn) || ct.includes('zip') || ct.includes('gzip');
+      const isDoc = /\.(docx?|xlsx?|pptx?|csv|odt)$/i.test(fn);
+      let badgeCls = 'gen';
+      if (isDanger) badgeCls = 'risk';
+      else if (isPdf) badgeCls = 'pdf';
+      else if (isZip) badgeCls = 'zip';
+      else if (isDoc || isText) badgeCls = 'doc';
+      return { ext, isDanger, isImg, isPdf, isText, canPreview: (isImg || isPdf || isText) && Boolean(a.id), badgeCls };
+    }
+
+    function renderAttachmentsSection(emailId, atts) {
+      const totalBytes = atts.reduce((acc, x) => acc + Number(x.size || 0), 0);
+      const zipBtn = atts.length >= 2
+        ? `<a class="btn btn-ghost" style="padding:3.5px 9px;font-size:11px;" href="/api/emails/${encodeURIComponent(emailId)}/attachments.zip">Baixar tudo (.zip)</a>`
+        : '';
+      const cards = atts.map(a => {
+        const info = classifyAttachment(a);
+        const dlUrl = a.id ? `/api/attachments/${encodeURIComponent(a.id)}` : '#';
+        const inlineUrl = a.id ? `/api/attachments/${encodeURIComponent(a.id)}?inline=1` : '#';
+        const clickPrev = info.canPreview
+          ? `onclick="openAttPreview('${esc(a.id)}','${esc(a.filename)}','${esc(a.content_type || '')}',${Number(a.size || 0)})"`
+          : '';
+        const visual = info.isImg && a.id
+          ? `<img class="att-thumb" src="${inlineUrl}" alt="${esc(a.filename)}" ${clickPrev}>`
+          : `<div class="att-ext ${info.badgeCls}" ${clickPrev}>${info.isDanger ? 'RISCO' : esc(info.ext)}</div>`;
+        return `
+          <div class="att-card ${info.isDanger ? 'danger' : ''}">
+            ${visual}
+            <div class="att-info">
+              <div class="att-name" title="${esc(a.filename)}">${esc(a.filename)}</div>
+              <div class="att-meta">
+                <span>${fmtSize(a.size)}</span>
+                ${info.isDanger ? '<span style="color:#fca5a5;font-weight:700;">Extensão arriscada</span>' : ''}
+              </div>
+            </div>
+            <div class="att-actions">
+              ${info.canPreview ? `<button type="button" class="btn btn-ghost" style="padding:4px 7px;font-size:11px;" ${clickPrev} title="Pré-visualizar">Ver</button>` : ''}
+              ${a.id ? `<a class="btn btn-ghost" style="padding:4px 7px;font-size:11px;" href="${dlUrl}" download title="Baixar">↓</a>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="att-bar">
+          <div class="att-bar-head">
+            <span><strong>${atts.length} anexo(s)</strong> • ${fmtSize(totalBytes)}</span>
+            ${zipBtn}
+          </div>
+          <div class="att-grid">${cards}</div>
+        </div>
+      `;
+    }
+
+    async function openAttPreview(attId, filename, ctype, size) {
+      const info = classifyAttachment({id: attId, filename, content_type: ctype, size});
+      const dlUrl = `/api/attachments/${encodeURIComponent(attId)}`;
+      const inlineUrl = `${dlUrl}?inline=1`;
+      document.getElementById('attPreviewTitle').innerText = filename;
+      document.getElementById('attPreviewMeta').innerText = `${ctype || 'arquivo'} • ${fmtSize(size)}`;
+      document.getElementById('attPreviewDlBtn').href = dlUrl;
+      document.getElementById('attPreviewTabBtn').href = inlineUrl;
+
+      const body = document.getElementById('attPreviewBody');
+      if (info.isImg) {
+        body.innerHTML = `<img src="${inlineUrl}" alt="${esc(filename)}" style="max-width:100%;max-height:100%;object-fit:contain;padding:12px;">`;
+      } else if (info.isPdf) {
+        body.innerHTML = `<iframe src="${inlineUrl}" style="width:100%;height:100%;border:none;background:#fff;"></iframe>`;
+      } else if (info.isText) {
+        body.innerHTML = '<div style="color:var(--muted);font-size:12.5px;">Carregando conteúdo...</div>';
+        const r = await fetch(inlineUrl);
+        const txt = await r.text();
+        body.innerHTML = `<pre class="mono" style="width:100%;height:100%;padding:16px;color:#e2e8f0;white-space:pre-wrap;overflow:auto;align-self:flex-start;">${esc(txt.slice(0, 120000))}</pre>`;
+      }
+      document.getElementById('attPreviewModal').classList.add('open');
+    }
+
+    function closeAttPreview() {
+      document.getElementById('attPreviewModal').classList.remove('open');
+      document.getElementById('attPreviewBody').innerHTML = '';
+    }
+
+    function addFilesToCompose(fileList) {
+      const maxTotal = 25 * 1024 * 1024;
+      let curTotal = pendingAttachments.reduce((acc, a) => acc + Number(a.size || 0), 0);
+      Array.from(fileList || []).forEach(file => {
+        if (curTotal + file.size > maxTotal) {
+          toast(`Limite de 25 MB excedido ao anexar ${file.name}.`);
+          return;
+        }
+        curTotal += file.size;
         const reader = new FileReader();
         reader.onload = () => {
           const b64 = String(reader.result || '').split(',')[1] || '';
@@ -2330,10 +2495,57 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
         };
         reader.readAsDataURL(file);
       });
+    }
+
+    function handleFileSelect(ev) {
+      addFilesToCompose(ev.target.files);
       ev.target.value = '';
     }
 
+    function handleComposeDragOver(ev) {
+      ev.preventDefault();
+      document.getElementById('composeForm').classList.add('drop-active');
+    }
+    function handleComposeDragLeave(ev) {
+      if (ev.currentTarget === ev.target) {
+        document.getElementById('composeForm').classList.remove('drop-active');
+      }
+    }
+    function handleComposeDrop(ev) {
+      ev.preventDefault();
+      document.getElementById('composeForm').classList.remove('drop-active');
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+        addFilesToCompose(ev.dataTransfer.files);
+        toast(`${ev.dataTransfer.files.length} arquivo(s) anexado(s).`);
+      }
+    }
+    function handleComposePaste(ev) {
+      const items = (ev.clipboardData && ev.clipboardData.items) || [];
+      const pastedFiles = [];
+      for (const it of items) {
+        if (it.kind === 'file') {
+          const f = it.getAsFile();
+          if (f) {
+            const renamed = new File([f], f.name || `captura-${Date.now()}.png`, {type: f.type || 'image/png'});
+            pastedFiles.push(renamed);
+          }
+        }
+      }
+      if (pastedFiles.length) {
+        ev.preventDefault();
+        addFilesToCompose(pastedFiles);
+        toast('Print / arquivo colado como anexo.');
+      }
+    }
+
     function renderPendingAttachments() {
+      const totalBytes = pendingAttachments.reduce((acc, a) => acc + Number(a.size || 0), 0);
+      const qEl = document.getElementById('composeAttQuota');
+      if (qEl) {
+        qEl.innerText = pendingAttachments.length
+          ? `${pendingAttachments.length} anexo(s) • ${fmtSize(totalBytes)} / 25 MB`
+          : 'Arraste arquivos ou cole prints (Ctrl+V)';
+      }
       document.getElementById('composeAttList').innerHTML = pendingAttachments.map((a, idx) => `
         <span class="att-chip">
           ${IC.clip} ${esc(a.filename)} (${fmtSize(a.size)})

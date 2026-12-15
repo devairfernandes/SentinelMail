@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 import email.utils
+import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -42,8 +45,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
-            "img-src 'self' data: https:; "
+            "img-src 'self' data: https: blob:; "
             "connect-src 'self'; "
+            "frame-src 'self' blob: data:; "
             "frame-ancestors 'self'; "
             "base-uri 'self'; "
             "form-action 'self'"
@@ -641,6 +645,7 @@ async def api_settings(request: Request):
                         "smtp_outbound": bool(os.getenv("SMTP_URL", "").strip()),
                         "ai_copilot": has_ai,
                     },
+                    "resend_pool": mail_transport.get_resend_pool_status(),
                 }
             )
         body = await request.json()
@@ -925,8 +930,24 @@ async def api_empty_trash(request: Request):
         return JSONResponse({"success": True, "deleted": cur.rowcount})
 
 
+SAFE_INLINE_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "application/json",
+    "application/xml",
+    "text/xml",
+}
+
+
 async def api_attachment_download(request: Request):
     att_id = request.path_params["att_id"]
+    want_inline = request.query_params.get("inline") == "1"
     with db.get_conn() as conn:
         user = _current_user(request, conn)
         if not user:
@@ -945,11 +966,44 @@ async def api_attachment_download(request: Request):
         if not db.user_can_access_mailbox(conn, user, row["mailbox_id"]):
             return JSONResponse({"error": "Forbidden"}, status_code=403)
         safe_name = re.sub(r'["\\\r\n]', "_", row["filename"] or "anexo")
+        ctype = (row["content_type"] or "application/octet-stream").split(";")[0].strip().lower()
+        disp = "inline" if (want_inline and ctype in SAFE_INLINE_TYPES) else "attachment"
         return Response(
             content=bytes(row["data"]),
-            media_type=row["content_type"] or "application/octet-stream",
-            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+            media_type=ctype,
+            headers={"Content-Disposition": f'{disp}; filename="{safe_name}"'},
         )
+
+
+async def api_email_attachments_zip(request: Request):
+    email_id = request.path_params["email_id"]
+    with db.get_conn() as conn:
+        user = _current_user(request, conn)
+        if not user:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        erow = conn.execute("SELECT mailbox_id FROM emails WHERE id = ?", (email_id,)).fetchone()
+        if not erow:
+            return JSONResponse({"error": "Not found"}, status_code=404)
+        if not db.user_can_access_mailbox(conn, user, erow["mailbox_id"]):
+            return JSONResponse({"error": "Forbidden"}, status_code=403)
+        rows = conn.execute("SELECT filename, data FROM attachments WHERE email_id = ? ORDER BY created_at ASC", (email_id,)).fetchall()
+        if not rows:
+            return JSONResponse({"error": "Nenhum anexo encontrado."}, status_code=404)
+
+    buf = io.BytesIO()
+    used_names: dict[str, int] = {}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for r in rows:
+            base_name = re.sub(r'[\\/:*?"<>|\r\n]', "_", r["filename"] or "anexo")
+            cnt = used_names.get(base_name, 0)
+            used_names[base_name] = cnt + 1
+            final_name = f"{cnt}_{base_name}" if cnt else base_name
+            zf.writestr(final_name, bytes(r["data"]))
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="anexos-{email_id[:8]}.zip"'},
+    )
 
 
 async def api_drafts(request: Request):
@@ -1043,6 +1097,25 @@ async def api_send(request: Request):
         mbox = conn.execute("SELECT * FROM mailboxes WHERE id = ?", (mailbox_id,)).fetchone()
         if not mbox:
             return JSONResponse({"error": "Caixa não encontrada."}, status_code=404)
+
+        if api_key_row:
+            key_limit = int(os.getenv("API_SEND_RATE_LIMIT_PER_KEY", "60"))
+            ok_key, _ = db.check_and_increment_send_rate(conn, f"key:{api_key_row['id']}", key_limit, 60)
+            if not ok_key:
+                return JSONResponse(
+                    {"error": "Limite de envios por minuto excedido para esta API Key."},
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                )
+            sender_domain = mbox["address"].split("@")[-1].lower() if "@" in mbox["address"] else "default"
+            dom_limit = int(os.getenv("API_SEND_RATE_LIMIT_PER_DOMAIN", "120"))
+            ok_dom, _ = db.check_and_increment_send_rate(conn, f"dom:{sender_domain}", dom_limit, 60)
+            if not ok_dom:
+                return JSONResponse(
+                    {"error": f"Limite de envios por minuto excedido para o domínio {sender_domain}."},
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                )
 
         to_raw = body.get("to")
         to_str = ", ".join(to_raw) if isinstance(to_raw, list) else str(to_raw or "").strip()
@@ -1144,6 +1217,12 @@ async def api_inbound(request: Request):
     if is_relay:
         if not mail_transport.verify_mailflare_relay_signature(raw_bytes, request.headers, secret):
             return JSONResponse({"error": "Invalid relay signature"}, status_code=401)
+        sig_hdr = (request.headers.get("x-mailflare-signature") or "").strip().lower()
+        ts_hdr = (request.headers.get("x-mailflare-timestamp") or "").strip()
+        replay_digest = hashlib.sha256(f"{ts_hdr}:{sig_hdr}:".encode("utf-8") + raw_bytes).hexdigest()
+        with db.get_conn() as conn:
+            if not db.register_webhook_event(conn, f"cf:{replay_digest}", ttl_seconds=600):
+                return JSONResponse({"error": "Duplicate webhook event (replay rejected)"}, status_code=409)
         parsed = mail_transport.parse_raw_email_bytes(
             raw_bytes,
             fallback_sender=request.headers.get("x-mailflare-from", ""),
@@ -1279,6 +1358,10 @@ async def api_inbound_resend(request: Request):
     if wh_secret:
         if not mail_transport.verify_svix_signature(raw_body, request.headers, wh_secret):
             return JSONResponse({"error": "Invalid Svix signature"}, status_code=401)
+        svix_id = (request.headers.get("svix-id") or "").strip() or hashlib.sha256(raw_body).hexdigest()
+        with db.get_conn() as conn:
+            if not db.register_webhook_event(conn, f"svix:{svix_id}", ttl_seconds=600):
+                return JSONResponse({"error": "Duplicate Svix event (replay rejected)"}, status_code=409)
     elif inbound_secret:
         hdr = (request.headers.get("x-webhook-secret") or "").strip()
         if not hdr or not hmac.compare_digest(hdr, inbound_secret):
@@ -1383,6 +1466,7 @@ def create_app() -> Starlette:
         Route("/api/emails/bulk", api_emails_bulk, methods=["POST"]),
         Route("/api/emails/mark-all-read", api_mark_all_read, methods=["POST"]),
         Route("/api/emails/{email_id}", api_email_detail, methods=["GET", "PATCH", "DELETE"]),
+        Route("/api/emails/{email_id}/attachments.zip", api_email_attachments_zip, methods=["GET"]),
         Route("/api/emails/{email_id}/snooze", api_email_snooze, methods=["POST"]),
         Route("/api/emails/{email_id}/block-sender", api_block_sender_from_email, methods=["POST"]),
         Route("/api/ai/assist", api_ai_assist, methods=["POST"]),

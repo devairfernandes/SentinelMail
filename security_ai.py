@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import email.utils
 import gzip
+import html
 import io
 import os
 import re
-import xml.etree.ElementTree as ET
 import zipfile
+from html.parser import HTMLParser
 from typing import Any
 
+try:
+    import defusedxml.ElementTree as ET
+    _HAS_DEFUSEDXML = True
+except ImportError:  # pragma: no cover
+    import xml.etree.ElementTree as ET
+    _HAS_DEFUSEDXML = False
+
 import httpx
+
+MAX_DMARC_COMPRESSED_BYTES = 5 * 1024 * 1024   # 5 MB
+MAX_DMARC_XML_BYTES = 10 * 1024 * 1024         # 10 MB descompactado (anti Zip-Bomb)
 
 PHISHING_SUBJECT_PATTERNS = [
     (r"\b(disbursement|remittance|wire\s+transfer|payment\s+schedule|overdue\s+invoice)\b", 45, "Assunto típico de fraude financeira / boleto ou pagamento falso (BEC)."),
@@ -129,21 +140,41 @@ def extract_zip_from_python_bytes_repr(text: str) -> bytes | None:
     return None
 
 
+def _read_stream_bounded(stream: io.BufferedIOBase | Any, max_bytes: int) -> bytes | None:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def parse_dmarc_xml_bytes(raw: bytes, filename: str = "") -> dict[str, Any] | None:
-    """Decodifica anexo .xml, .zip ou .gz de relatório DMARC em estrutura legível."""
-    if not raw:
+    """Decodifica anexo .xml, .zip ou .gz de relatório DMARC com proteção contra Zip-Bomb e XXE."""
+    if not raw or len(raw) > MAX_DMARC_COMPRESSED_BYTES:
         return None
     fn = (filename or "").lower()
     xml_bytes: bytes | None = None
     try:
         if fn.endswith(".gz") or raw[:2] == b"\x1f\x8b":
-            xml_bytes = gzip.decompress(raw)
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                xml_bytes = _read_stream_bounded(gz, MAX_DMARC_XML_BYTES)
         elif fn.endswith(".zip") or raw[:2] == b"PK":
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                names = [n for n in zf.namelist() if n.lower().endswith(".xml")] or zf.namelist()
-                if names:
-                    xml_bytes = zf.read(names[0])
-        elif b"<feedback" in raw[:600]:
+                infos = [i for i in zf.infolist() if not i.is_dir() and i.filename.lower().endswith(".xml")]
+                if not infos:
+                    infos = [i for i in zf.infolist() if not i.is_dir()]
+                if infos:
+                    info = infos[0]
+                    if info.file_size <= MAX_DMARC_XML_BYTES:
+                        with zf.open(info, "r") as zmember:
+                            xml_bytes = _read_stream_bounded(zmember, MAX_DMARC_XML_BYTES)
+        elif len(raw) <= MAX_DMARC_XML_BYTES and b"<feedback" in raw[:600]:
             xml_bytes = raw
     except Exception:
         return None
@@ -151,8 +182,9 @@ def parse_dmarc_xml_bytes(raw: bytes, filename: str = "") -> dict[str, Any] | No
     if not xml_bytes or b"<feedback" not in xml_bytes[:1000]:
         return None
 
-    # Bloqueia DTD/entidades externas antes do parse
-    if b"<!ENTITY" in xml_bytes.upper():
+    # Bloqueia DTD e entidades externas antes do parse (proteção XXE / Billion Laughs)
+    head_upper = xml_bytes[:8192].upper()
+    if b"<!ENTITY" in head_upper or b"<!DOCTYPE" in head_upper:
         return None
 
     try:
@@ -386,3 +418,77 @@ def check_domain_dns_health(hostname: str) -> dict[str, Any]:
         "dkim": {"ok": bool(dkim_records), "records": [r[:80] + "..." if len(r) > 80 else r for r in dkim_records[:1]]},
         "dmarc": {"ok": bool(dmarc_records), "records": dmarc_records[:2]},
     }
+
+
+_DROP_TAG_WITH_BODY = {"script", "iframe", "object", "embed", "applet", "form", "svg"}
+_DROP_VOID_TAGS = {"meta", "base", "link"}
+_URI_ATTRS = {"href", "src", "action", "formaction", "poster", "xlink:href"}
+_DANGEROUS_URI_RE = re.compile(r"^\s*(?:javascript|vbscript|data\s*:\s*text/html)\s*:", re.IGNORECASE)
+
+
+class _EmailHtmlSanitizer(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._out: list[str] = []
+        self._skip_stack: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in _DROP_TAG_WITH_BODY:
+            self._skip_stack.append(t)
+            return
+        if self._skip_stack or t in _DROP_VOID_TAGS:
+            return
+        clean_attrs: list[str] = []
+        for k, v in attrs:
+            kl = (k or "").lower().strip()
+            if not kl or kl.startswith("on") or kl in {"srcdoc", "formaction"}:
+                continue
+            val = v or ""
+            if kl in _URI_ATTRS and _DANGEROUS_URI_RE.match(val):
+                continue
+            if v is None:
+                clean_attrs.append(kl)
+            else:
+                clean_attrs.append(f'{kl}="{html.escape(val, quote=True)}"')
+        attr_str = (" " + " ".join(clean_attrs)) if clean_attrs else ""
+        self._out.append(f"<{t}{attr_str}>")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in _DROP_TAG_WITH_BODY or t in _DROP_VOID_TAGS or self._skip_stack:
+            return
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if self._skip_stack:
+            if t in self._skip_stack:
+                idx = len(self._skip_stack) - 1 - self._skip_stack[::-1].index(t)
+                del self._skip_stack[idx:]
+            return
+        if t in _DROP_VOID_TAGS:
+            return
+        self._out.append(f"</{t}>")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_stack:
+            self._out.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if not self._skip_stack:
+            self._out.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if not self._skip_stack:
+            self._out.append(f"&#{name};")
+
+
+def sanitize_email_html(raw_html: str) -> str:
+    """Remove scripts, iframes, objetos, formulários e handlers inline antes de salvar/renderizar."""
+    if not raw_html:
+        return ""
+    parser = _EmailHtmlSanitizer()
+    parser.feed(raw_html)
+    parser.close()
+    return "".join(parser._out)

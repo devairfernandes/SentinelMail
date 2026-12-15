@@ -443,6 +443,18 @@ def init_db(db_path: Path | None = None) -> None:
                 key TEXT PRIMARY KEY,
                 deleted_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS webhook_replay_guard (
+                event_key TEXT PRIMARY KEY,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS send_rate_limits (
+                bucket_key TEXT NOT NULL,
+                window_start INTEGER NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (bucket_key, window_start)
+            );
             """
         )
         _migrate_schema(conn)
@@ -659,6 +671,8 @@ def store_inbound_email(
     _, clean_rcpt = extract_email_address(recipient)
     if not clean_rcpt:
         clean_rcpt = (recipient or "").strip().lower()
+    if body_html:
+        body_html = security_ai.sanitize_email_html(body_html)
 
     row = conn.execute("SELECT id FROM mailboxes WHERE lower(address) = ?", (clean_rcpt,)).fetchone()
     if not row:
@@ -849,3 +863,46 @@ def verify_api_key(conn: sqlite3.Connection, raw_token: str) -> dict[str, Any] |
     conn.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now_utc_str(), row["id"]))
     conn.commit()
     return dict(row)
+
+
+def register_webhook_event(conn: sqlite3.Connection, event_key: str, ttl_seconds: int = 600) -> bool:
+    """Registra event_key único (ex: svix-id) para bloquear replay de webhooks dentro da janela TTL."""
+    key = (event_key or "").strip()
+    if not key:
+        return True
+    now_ts = int(time.time())
+    conn.execute("DELETE FROM webhook_replay_guard WHERE created_at < ?", (now_ts - max(60, ttl_seconds),))
+    try:
+        conn.execute("INSERT INTO webhook_replay_guard (event_key, created_at) VALUES (?, ?)", (key, now_ts))
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def check_and_increment_send_rate(
+    conn: sqlite3.Connection,
+    bucket_key: str,
+    limit: int,
+    window_seconds: int = 60,
+) -> tuple[bool, int]:
+    """Controle de taxa (rate limit) por chave de API e por domínio remetente."""
+    if limit <= 0:
+        return True, 0
+    now_ts = int(time.time())
+    win_start = (now_ts // window_seconds) * window_seconds
+    conn.execute("DELETE FROM send_rate_limits WHERE window_start < ?", (win_start - window_seconds,))
+    conn.execute(
+        """
+        INSERT INTO send_rate_limits (bucket_key, window_start, count) VALUES (?, ?, 1)
+        ON CONFLICT(bucket_key, window_start) DO UPDATE SET count = count + 1
+        """,
+        (bucket_key, win_start),
+    )
+    row = conn.execute(
+        "SELECT count FROM send_rate_limits WHERE bucket_key = ? AND window_start = ?",
+        (bucket_key, win_start),
+    ).fetchone()
+    conn.commit()
+    cur_count = int(row["count"]) if row else 1
+    return cur_count <= limit, cur_count

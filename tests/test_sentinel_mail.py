@@ -295,6 +295,139 @@ class TestSentinelMail(unittest.TestCase):
             self.assertEqual(r2.json()["imported"], 0)
             self.assertEqual(len(self.client.get("/api/emails?folder=inbox").json()), 0)
 
+    def test_attachment_inline_preview_xss_guard_and_zip_download(self):
+        self._login()
+        mboxes = self.client.get("/api/mailboxes").json()
+        mb_id = mboxes[0]["id"]
+        with patch("mail_transport.send_outbound_email", return_value=(True, "ok")):
+            r_send = self.client.post(
+                "/api/send",
+                json={
+                    "mailbox_id": mb_id,
+                    "to": "dest@teste.com",
+                    "subject": "Multi Anexos",
+                    "body_text": "Anexos",
+                    "body_html": "<p>Anexos</p>",
+                    "attachments": [
+                        {"filename": "doc.pdf", "content_type": "application/pdf", "content_base64": base64.b64encode(b"%PDF-1.4").decode()},
+                        {"filename": "page.html", "content_type": "text/html", "content_base64": base64.b64encode(b"<script>x</script>").decode()},
+                    ],
+                },
+            )
+        eid = r_send.json()["email_id"]
+        atts = json.loads(self.client.get(f"/api/emails/{eid}").json()["attachments_json"])
+        pdf_att = next(a for a in atts if a["filename"] == "doc.pdf")
+        html_att = next(a for a in atts if a["filename"] == "page.html")
+
+        # PDF allowed inline, HTML forced attachment (XSS guard)
+        r_pdf = self.client.get(f"/api/attachments/{pdf_att['id']}?inline=1")
+        self.assertIn("inline", r_pdf.headers["content-disposition"])
+        r_html = self.client.get(f"/api/attachments/{html_att['id']}?inline=1")
+        self.assertIn("attachment", r_html.headers["content-disposition"])
+
+        # ZIP download bundles both attachments
+        r_zip = self.client.get(f"/api/emails/{eid}/attachments.zip")
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["doc.pdf", "page.html"])
+
+    def test_resend_multi_account_routing_and_429_failover(self):
+        import mail_transport
+
+        os.environ["RESEND_API_KEY"] = "re_acc1_primary"
+        os.environ["RESEND_DOMAINS"] = "sentineldns.net,geracaoemprego.com"
+        os.environ["RESEND_API_KEY_2"] = "re_acc2_backup"
+        os.environ["RESEND_DOMAIN_2"] = "mcp.sentineldns.net"
+
+        calls = []
+
+        class FakeResp:
+            def __init__(self, status_code, body):
+                self.status_code = status_code
+                self._body = body
+                self.text = json.dumps(body)
+
+            def json(self):
+                return self._body
+
+        class FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def post(self, url, headers=None, json=None):
+                calls.append({"auth": headers["Authorization"], "payload": json})
+                if headers["Authorization"] == "Bearer re_acc1_primary":
+                    return FakeResp(429, {"message": "daily_quota_exceeded"})
+                return FakeResp(200, {"id": "re_ok_2"})
+
+        with patch("mail_transport.httpx.Client", FakeClient):
+            ok, msg = mail_transport.send_outbound_email(
+                from_addr="Geração Emprego <contato@geracaoemprego.com>",
+                to_addr="cliente@teste.com",
+                subject="Aviso",
+                body_html="<p>Oi</p>",
+            )
+        self.assertTrue(ok)
+        self.assertIn("failover Resend #2", msg)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["auth"], "Bearer re_acc2_backup")
+        self.assertIn("contato@mcp.sentineldns.net", calls[1]["payload"]["from"])
+        self.assertEqual(calls[1]["payload"]["reply_to"], "contato@geracaoemprego.com")
+
+    def test_security_hardening_dmarc_replay_ratelimit_html(self):
+        import gzip
+        import security_ai
+
+        # 1. DMARC XXE / DOCTYPE rejection + Zip-Bomb cap
+        xxe_xml = b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><feedback><report_metadata><org_name>&xxe;</org_name></report_metadata></feedback>'
+        self.assertIsNone(security_ai.parse_dmarc_xml_bytes(xxe_xml, "dmarc.xml"))
+
+        huge_xml = b"<feedback>" + (b"A" * (11 * 1024 * 1024)) + b"</feedback>"
+        gz_bomb = gzip.compress(huge_xml)
+        self.assertIsNone(security_ai.parse_dmarc_xml_bytes(gz_bomb, "bomb.xml.gz"))
+
+        # 2. HTML sanitizer removes script/iframe/onload/javascript:
+        dirty = '<p onclick="alert(1)">Oi</p><script>alert(2)</script><iframe src="https://evil.com"></iframe><a href="javascript:alert(3)">link</a><img src="https://track.me/px.gif">'
+        clean = security_ai.sanitize_email_html(dirty)
+        self.assertNotIn("<script", clean.lower())
+        self.assertNotIn("<iframe", clean.lower())
+        self.assertNotIn("onclick", clean.lower())
+        self.assertNotIn("javascript:", clean.lower())
+        self.assertIn("<p>Oi</p>", clean)
+        self.assertIn("https://track.me/px.gif", clean)
+
+        # 3. Webhook replay guard + /api/v1/send rate limit
+        with db.get_conn() as conn:
+            self.assertTrue(db.register_webhook_event(conn, "svix:msg_unique_1"))
+            self.assertFalse(db.register_webhook_event(conn, "svix:msg_unique_1"))
+
+        self._login()
+        r_key = self.client.post("/api/api-keys", json={"name": "RateTest"})
+        raw_key = r_key.json()["api_key"]
+        anon = TestClient(mail_app.create_app())
+        with patch.dict(os.environ, {"API_SEND_RATE_LIMIT_PER_KEY": "2"}), patch(
+            "mail_transport.send_outbound_email", return_value=(True, "ok")
+        ):
+            for _ in range(2):
+                ok_r = anon.post(
+                    "/api/v1/send",
+                    headers={"Authorization": f"Bearer {raw_key}"},
+                    json={"to": "a@b.com", "subject": "S", "html": "<p>1</p>"},
+                )
+                self.assertEqual(ok_r.status_code, 200)
+            blocked_r = anon.post(
+                "/api/v1/send",
+                headers={"Authorization": f"Bearer {raw_key}"},
+                json={"to": "a@b.com", "subject": "S", "html": "<p>1</p>"},
+            )
+            self.assertEqual(blocked_r.status_code, 429)
+
 
 if __name__ == "__main__":
     unittest.main()
