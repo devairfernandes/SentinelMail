@@ -4,7 +4,7 @@
 
 <br/>
 
-[![Release](https://img.shields.io/badge/Release-v1.0.0-10b981?style=for-the-badge)](https://github.com/devairfernandes/SentinelMail/releases/latest)
+[![Release](https://img.shields.io/github/v/release/devairfernandes/SentinelMail?style=for-the-badge&color=10b981&label=Release)](https://github.com/devairfernandes/SentinelMail/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-10b981?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![Starlette](https://img.shields.io/badge/Starlette-SQLite-818cf8?style=for-the-badge)](https://www.starlette.io/)
