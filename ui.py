@@ -941,6 +941,46 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
     .star-btn svg { width: 13.5px; height: 13.5px; }
     .star-btn.on { color: #facc15; }
     .star-btn.on svg { fill: #facc15; }
+    .row-hover-acts {
+      display: none; align-items: center; gap: 3px; position: absolute; right: 10px; top: 8px;
+      background: rgba(12, 18, 32, 0.94); border: 1px solid var(--border-strong);
+      border-radius: 8px; padding: 2px 4px; box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    }
+    .email-row:hover .row-hover-acts { display: inline-flex; }
+    .row-act-btn {
+      background: transparent; border: none; color: var(--muted); cursor: pointer;
+      width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+      transition: background 0.12s, color 0.12s;
+    }
+    .row-act-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .row-act-btn.danger:hover { background: rgba(239,68,68,0.16); color: #fca5a5; }
+    .row-act-btn svg { width: 13px; height: 13px; }
+    .more-wrap { position: relative; display: inline-flex; }
+    .more-menu {
+      position: absolute; top: calc(100% + 6px); left: 0; min-width: 210px; z-index: 60;
+      background: #0c1220; border: 1px solid var(--border-strong); border-radius: 11px;
+      padding: 6px; display: none; flex-direction: column; gap: 3px;
+      box-shadow: 0 18px 42px rgba(0,0,0,0.68);
+    }
+    .more-menu.open { display: flex; }
+    .more-item {
+      width: 100%; text-align: left; background: transparent; border: none; color: var(--text);
+      padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 500; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .more-item:hover { background: rgba(255,255,255,0.06); }
+    .more-item.danger { color: #fca5a5; }
+    .compose-dock-bg {
+      position: fixed; inset: 0; pointer-events: none; display: none;
+      align-items: flex-end; justify-content: flex-end; padding: 0 22px; z-index: 1000;
+    }
+    .compose-dock-bg.open { display: flex; }
+    .compose-dock-bg .modal {
+      pointer-events: auto; width: 100%; max-width: 650px; border-radius: 14px 14px 0 0;
+      border-bottom: none; max-height: 86vh; box-shadow: 0 -8px 48px rgba(0,0,0,0.72);
+    }
+    .compose-dock-bg.minimized .modal { max-height: none; overflow: hidden; padding: 11px 16px; width: 360px; }
+    .compose-dock-bg.minimized .compose-body-hide { display: none !important; }
 
     /* Read / Workspace Right Pane */
     .read-pane {
@@ -1270,19 +1310,21 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
     <main class="read-pane" id="readPane"></main>
   </div>
 
-  <!-- COMPOSE MODAL -->
-  <div class="modal-bg" id="composeModal">
+  <!-- COMPOSE FLOATING DOCK -->
+  <div class="compose-dock-bg" id="composeModal">
     <form class="modal compose-dropzone" id="composeForm" onsubmit="sendEmail(event)" ondragover="handleComposeDragOver(event)" ondragleave="handleComposeDragLeave(event)" ondrop="handleComposeDrop(event)">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <strong style="font-size:15.5px;" id="composeTitle">Nova Mensagem</strong>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <select id="templatePicker" class="dark-sel" onchange="applyQuickTemplate(this.value)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;" onclick="if(document.getElementById('composeModal').classList.contains('minimized'))toggleComposeMinimize()">
+        <strong style="font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="composeTitle">Nova Mensagem</strong>
+        <div style="display:flex;gap:6px;align-items:center;" onclick="event.stopPropagation()">
+          <select id="templatePicker" class="dark-sel compose-body-hide" onchange="applyQuickTemplate(this.value)">
             <option value="">Modelo Rápido...</option>
           </select>
-          <button type="button" class="btn btn-ghost" onclick="toggleCcBcc()">+ CC/CCO</button>
-          <button type="button" class="btn btn-ghost btn-icon" onclick="closeCompose()">✕</button>
+          <button type="button" class="btn btn-ghost compose-body-hide" onclick="toggleCcBcc()">+ CC/CCO</button>
+          <button type="button" class="btn btn-ghost btn-icon" id="composeMinBtn" onclick="toggleComposeMinimize()" title="Minimizar / Expandir">—</button>
+          <button type="button" class="btn btn-ghost btn-icon" onclick="closeCompose()" title="Fechar">✕</button>
         </div>
       </div>
+      <div class="compose-body-hide" style="display:flex;flex-direction:column;gap:11px;">
       <input type="hidden" id="composeDraftId" value="">
       <input type="hidden" id="composeInReplyTo" value="">
 
@@ -1335,6 +1377,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <button type="button" class="btn btn-ghost" onclick="saveDraft()">Salvar Rascunho</button>
         <button type="submit" class="btn btn-primary" id="sendBtn">Enviar Mensagem</button>
+      </div>
       </div>
     </form>
   </div>
@@ -1735,15 +1778,23 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
         mailboxes.map(m => `<option value="${esc(m.id)}" ${m.id === currentMailboxId ? 'selected' : ''}>${esc(m.address)}${m.unread_count ? ' (' + m.unread_count + ')' : ''}</option>`).join('');
       qSel.value = currentMailboxId;
 
-      // Compact sidebar mailbox list
+      // Compact sidebar mailbox list with domain color coding
+      const domPalette = ['#38bdf8', '#10b981', '#a78bfa', '#f59e0b', '#ec4899'];
+      const domColor = (addr) => {
+        const d = (addr.split('@')[1] || addr).toLowerCase();
+        let h = 0; for (let i = 0; i < d.length; i++) h = (h * 31 + d.charCodeAt(i)) >>> 0;
+        return domPalette[h % domPalette.length];
+      };
       const box = document.getElementById('mailboxesNav');
       const allBtn = `<button class="nav-item ${!currentMailboxId ? 'active' : ''}" onclick="setMailbox('')"><span class="nav-item-left">${IC.mail}Todas as Caixas</span>${totalUnread ? `<span class="badge">${totalUnread}</span>` : ''}</button>`;
-      box.innerHTML = allBtn + mailboxes.map(m => `
+      box.innerHTML = allBtn + mailboxes.map(m => {
+        const dc = domColor(m.address || '');
+        return `
         <button class="nav-item ${m.id === currentMailboxId ? 'active' : ''}" onclick="setMailbox('${esc(m.id)}')" title="${esc(m.display_name)} <${esc(m.address)}>">
-          <span class="nav-item-left"><span class="lbl-dot" style="background:${m.unread_count ? 'var(--accent)' : 'rgba(255,255,255,0.2)'};box-shadow:none;"></span>${esc(m.address)}</span>
+          <span class="nav-item-left"><span class="lbl-dot" style="background:${dc};color:${dc};box-shadow:${m.unread_count ? '0 0 8px ' + dc : 'none'};opacity:${m.unread_count ? '1' : '0.65'};"></span>${esc(m.address)}</span>
           ${m.unread_count ? `<span class="badge">${m.unread_count}</span>` : ''}
-        </button>
-      `).join('');
+        </button>`;
+      }).join('');
 
       const sel = document.getElementById('sendFrom');
       const prev = sel.value;
@@ -1915,10 +1966,34 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
               </div>
               <div class="email-snip">${esc((e.body_text || '').slice(0, 95))}</div>
             </div>
+            <div class="row-hover-acts" onclick="event.stopPropagation()">
+              <button type="button" class="row-act-btn" title="${e.is_read ? 'Marcar como não lido' : 'Marcar como lido'}" onclick="quickRowAction(event, '${esc(e.id)}', {is_read: ${e.is_read ? 0 : 1}})">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              </button>
+              ${e.folder !== 'archive' ? `
+                <button type="button" class="row-act-btn" title="Arquivar" onclick="quickRowAction(event, '${esc(e.id)}', {folder:'archive'})">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+                </button>` : ''}
+              <button type="button" class="row-act-btn danger" title="Mover para Lixeira" onclick="quickRowAction(event, '${esc(e.id)}', {folder:'trash'})">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              </button>
+            </div>
           </div>
         `;
       }).join('');
       if (preserveScroll) list.scrollTop = prevScroll;
+    }
+
+    async function quickRowAction(ev, id, payload) {
+      if (ev) ev.stopPropagation();
+      const res = await fetch('/api/emails/' + encodeURIComponent(id), {
+        method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        if (selectedEmail && selectedEmail.id === id && payload.folder) selectedEmail = null;
+        await Promise.all([loadEmails(true), loadStats(), loadMailboxes()]);
+        if (!selectedEmail) renderWorkspaceOverview();
+      }
     }
 
     async function handleEmailClick(id) {
@@ -2092,25 +2167,33 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
 
           <div class="read-actions">
             <button class="btn btn-primary" onclick="replySelected(false)">Responder</button>
-            <button class="btn btn-ghost" onclick="replySelected(true)">Resp. Todos</button>
-            <button class="btn btn-ghost" onclick="forwardSelected()">Encaminhar</button>
             <button class="btn btn-ai" onclick="aiSummarizeSelected()" id="aiSumBtn">${IC.spark} Resumir IA</button>
             <button class="btn btn-ai" onclick="aiDraftReplySelected()" id="aiRepBtn">${IC.spark} Responder c/ IA</button>
-            <select class="dark-sel" onchange="snoozeSelected(this.value);this.selectedIndex=0;">
-              <option value="">Adiar...</option>
-              <option value="in_3h">Daqui 3 horas</option>
-              <option value="tomorrow_9">Amanhã 09:00</option>
-              <option value="next_week">Próxima semana</option>
-            </select>
-            <select class="dark-sel" onchange="toggleLabelOnSelected(this.value);this.selectedIndex=0;">
-              <option value="">Etiqueta...</option>
-              ${labelOptions}
-            </select>
-            <button class="btn btn-ghost" onclick="markUnread('${esc(e.id)}')">Não lido</button>
-            ${moveBackBtn}
             ${e.folder !== 'archive' ? `<button class="btn btn-ghost" onclick="patchEmail('${esc(e.id)}', {folder:'archive'})">Arquivar</button>` : ''}
-            ${e.folder !== 'spam' ? `<button class="btn btn-ghost" onclick="blockSenderFromEmail('${esc(e.id)}')">Bloquear/Spam</button>` : ''}
+            ${moveBackBtn}
             ${delBtn}
+            <div class="more-wrap">
+              <button type="button" class="btn btn-ghost" onclick="toggleMoreMenu(event)">⋯ Mais</button>
+              <div class="more-menu" id="readMoreMenu" onclick="event.stopPropagation()">
+                <button type="button" class="more-item" onclick="closeMoreMenu();replySelected(true)">Responder a Todos</button>
+                <button type="button" class="more-item" onclick="closeMoreMenu();forwardSelected()">Encaminhar</button>
+                <button type="button" class="more-item" onclick="closeMoreMenu();markUnread('${esc(e.id)}')">Marcar como não lido</button>
+                <div style="border-top:1px solid var(--border);margin:3px 0;"></div>
+                <div style="padding:4px 8px;display:flex;flex-direction:column;gap:5px;">
+                  <select class="dark-sel" style="width:100%;" onchange="closeMoreMenu();snoozeSelected(this.value);this.selectedIndex=0;">
+                    <option value="">Adiar (Snooze)...</option>
+                    <option value="in_3h">Daqui 3 horas</option>
+                    <option value="tomorrow_9">Amanhã 09:00</option>
+                    <option value="next_week">Próxima semana</option>
+                  </select>
+                  <select class="dark-sel" style="width:100%;" onchange="closeMoreMenu();toggleLabelOnSelected(this.value);this.selectedIndex=0;">
+                    <option value="">Aplicar Etiqueta...</option>
+                    ${labelOptions}
+                  </select>
+                </div>
+                ${e.folder !== 'spam' ? `<div style="border-top:1px solid var(--border);margin:3px 0;"></div><button type="button" class="more-item danger" onclick="closeMoreMenu();blockSenderFromEmail('${esc(e.id)}')">Bloquear Remetente / Spam</button>` : ''}
+              </div>
+            </div>
           </div>
         </div>
         ${secBannerHtml}
@@ -2343,7 +2426,28 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       ed.innerHTML = prefill.html || '';
       if (!prefill.html) applyMailboxSignatureIfFresh();
 
-      document.getElementById('composeModal').classList.add('open');
+      const mod = document.getElementById('composeModal');
+      mod.classList.remove('minimized');
+      mod.classList.add('open');
+      document.getElementById('composeMinBtn').innerText = '—';
+    }
+
+    function toggleMoreMenu(ev) {
+      if (ev) ev.stopPropagation();
+      const m = document.getElementById('readMoreMenu');
+      if (m) m.classList.toggle('open');
+    }
+
+    function closeMoreMenu() {
+      const m = document.getElementById('readMoreMenu');
+      if (m) m.classList.remove('open');
+    }
+    document.addEventListener('click', () => closeMoreMenu());
+
+    function toggleComposeMinimize() {
+      const mod = document.getElementById('composeModal');
+      const isMin = mod.classList.toggle('minimized');
+      document.getElementById('composeMinBtn').innerText = isMin ? '▢' : '—';
     }
 
     function openDraftInCompose(draft) {
@@ -2359,7 +2463,10 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       });
     }
 
-    function closeCompose() { document.getElementById('composeModal').classList.remove('open'); }
+    function closeCompose() {
+      const mod = document.getElementById('composeModal');
+      mod.classList.remove('open', 'minimized');
+    }
 
     function replySelected(replyAll = false) {
       if (!selectedEmail) return;
