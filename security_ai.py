@@ -386,12 +386,22 @@ def _doh_query(name: str, rtype: str) -> list[str]:
 
 
 def check_domain_dns_health(hostname: str) -> dict[str, Any]:
-    """Verifica saúde de entregabilidade DNS: MX, SPF, DKIM (Resend/default) e DMARC."""
+    """Verifica saúde de entregabilidade DNS: MX, SPF (inclui subdomínio send. da Resend), DKIM e DMARC."""
     dom = (hostname or "").strip().lower()
-    mx = _doh_query(dom, "MX")
+    mx = [m for m in _doh_query(dom, "MX") if " " in m or "." in m]
+    if not mx:
+        mx = [m for m in _doh_query(f"send.{dom}", "MX") if " " in m]
+
     txt_root = _doh_query(dom, "TXT")
     spf_records = [t for t in txt_root if "v=spf1" in t.lower()]
+    if not spf_records:
+        txt_send = _doh_query(f"send.{dom}", "TXT")
+        spf_records = [t for t in txt_send if "v=spf1" in t.lower()]
+
     dmarc_records = [t for t in _doh_query(f"_dmarc.{dom}", "TXT") if "v=dmarc1" in t.lower()]
+    if not dmarc_records and dom.count(".") >= 2:
+        parent_dom = dom.split(".", 1)[1]
+        dmarc_records = [t for t in _doh_query(f"_dmarc.{parent_dom}", "TXT") if "v=dmarc1" in t.lower()]
 
     dkim_records: list[str] = []
     for selector in ("resend._domainkey", "default._domainkey", "google._domainkey", "k1._domainkey"):
