@@ -15,6 +15,25 @@
 
 ---
 
+## 📸 Interface & Recursos Visuais
+
+### Workspace Dark Mode + Leitor Visual de DMARC & Chips FTS5
+<img src="./assets/screen-workspace-dark.png" alt="SentinelMail Workspace Dark Mode e Leitor DMARC" width="100%" />
+
+<details>
+<summary><b>Ver mais telas: Modo Claro (Light Mode) e Portal de Login Corporativo</b></summary>
+<br/>
+
+#### Modo Claro (Light Mode) & Cabeçalho Card
+<img src="./assets/screen-workspace-light.png" alt="SentinelMail Workspace Light Mode" width="100%" />
+
+#### Portal de Login & Simulador Anti-Phishing
+<img src="./assets/screen-login.png" alt="SentinelMail Portal de Login" width="100%" />
+
+</details>
+
+---
+
 ## 🧠 Arquitetura do Fluxo de E-mail
 
 ```mermaid
