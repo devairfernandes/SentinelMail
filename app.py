@@ -666,7 +666,7 @@ async def api_emails(request: Request):
         mailbox_id = (request.query_params.get("mailbox_id") or "").strip()
         folder = (request.query_params.get("folder") or "inbox").strip().lower()
         label_id = (request.query_params.get("label") or "").strip()
-        q = (request.query_params.get("q") or "").strip().lower()
+        q = (request.query_params.get("q") or "").strip()
         unread_only = request.query_params.get("unread") == "1"
 
         if mailbox_id and not db.user_can_access_mailbox(conn, user, mailbox_id):
@@ -698,9 +698,9 @@ async def api_emails(request: Request):
             where_clause += " AND e.is_read = 0"
 
         if q:
-            where_clause += " AND (lower(e.subject) LIKE ? OR lower(e.sender) LIKE ? OR lower(e.recipient) LIKE ? OR lower(e.cc) LIKE ? OR lower(e.body_text) LIKE ?)"
-            like = f"%{q}%"
-            params.extend([like, like, like, like, like])
+            q_sql, q_params = db.build_search_filter_sql(conn, q)
+            where_clause += q_sql
+            params.extend(q_params)
 
         sql = f"""
             SELECT e.id, e.mailbox_id, e.folder, e.sender, e.recipient, e.cc, e.subject,
@@ -745,7 +745,7 @@ async def api_email_detail(request: Request):
             if tkey:
                 t_rows = conn.execute(
                     """
-                    SELECT id, folder, sender, recipient, subject, substr(body_text, 1, 260) AS snippet, received_at
+                    SELECT id, folder, sender, recipient, subject, substr(body_text, 1, 1800) AS snippet, received_at
                     FROM emails
                     WHERE mailbox_id = ? AND thread_key = ? AND folder != 'trash'
                     ORDER BY received_at ASC

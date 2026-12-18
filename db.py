@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -305,6 +306,148 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                 "UPDATE emails SET thread_key = ?, risk_score = ?, risk_level = ?, risk_reasons_json = ? WHERE id = ?",
                 (tkey, sec["risk_score"], sec["level"], json.dumps(sec["reasons"], ensure_ascii=False), er["id"]),
             )
+
+    _init_fts_index(conn)
+
+
+def _init_fts_index(conn: sqlite3.Connection) -> None:
+    """Inicializa índice Full-Text Search (FTS5) sincronizado via triggers para busca instantânea."""
+    try:
+        try:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS emails_fts USING fts5(
+                    email_id UNINDEXED,
+                    subject,
+                    sender,
+                    recipient,
+                    cc,
+                    body_text,
+                    tokenize='unicode61 remove_diacritics 2'
+                );
+                """
+            )
+        except sqlite3.OperationalError:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS emails_fts USING fts5(
+                    email_id UNINDEXED,
+                    subject,
+                    sender,
+                    recipient,
+                    cc,
+                    body_text,
+                    tokenize='unicode61 remove_diacritics 1'
+                );
+                """
+            )
+
+        conn.executescript(
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_emails_fts_ai AFTER INSERT ON emails BEGIN
+                INSERT INTO emails_fts(email_id, subject, sender, recipient, cc, body_text)
+                VALUES (new.id, new.subject, new.sender, new.recipient, new.cc, new.body_text);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_emails_fts_ad AFTER DELETE ON emails BEGIN
+                DELETE FROM emails_fts WHERE email_id = old.id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_emails_fts_au AFTER UPDATE OF subject, sender, recipient, cc, body_text ON emails BEGIN
+                DELETE FROM emails_fts WHERE email_id = old.id;
+                INSERT INTO emails_fts(email_id, subject, sender, recipient, cc, body_text)
+                VALUES (new.id, new.subject, new.sender, new.recipient, new.cc, new.body_text);
+            END;
+            """
+        )
+
+        total_emails = conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0]
+        total_fts = conn.execute("SELECT COUNT(*) FROM emails_fts").fetchone()[0]
+        if total_emails != total_fts:
+            conn.execute("DELETE FROM emails_fts;")
+            conn.execute(
+                """
+                INSERT INTO emails_fts(email_id, subject, sender, recipient, cc, body_text)
+                SELECT id, subject, sender, recipient, cc, body_text FROM emails;
+                """
+            )
+    except sqlite3.OperationalError:
+        pass
+
+
+_SEARCH_OP_RE = re.compile(r'\b(from|to|subject|has|is|after|before|date):("([^"]+)"|(\S+))', re.IGNORECASE)
+
+
+def build_search_filter_sql(conn: sqlite3.Connection, raw_query: str) -> tuple[str, list[Any]]:
+    """Converte busca com operadores estilo Gmail + termos livres em SQL parametrizado com FTS5."""
+    q = (raw_query or "").strip()
+    if not q:
+        return "", []
+
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    def _consume_op(match: re.Match[str]) -> str:
+        op = match.group(1).lower()
+        val = (match.group(3) or match.group(4) or "").strip().lower()
+        if not val:
+            return " "
+        if op == "from":
+            clauses.append("lower(e.sender) LIKE ?")
+            params.append(f"%{val}%")
+        elif op == "to":
+            clauses.append("(lower(e.recipient) LIKE ? OR lower(e.cc) LIKE ?)")
+            params.extend([f"%{val}%", f"%{val}%"])
+        elif op == "subject":
+            clauses.append("lower(e.subject) LIKE ?")
+            params.append(f"%{val}%")
+        elif op == "has" and val in ("attachment", "attachments", "att", "anexo"):
+            clauses.append("e.attachments_json NOT IN ('', '[]')")
+        elif op == "is":
+            if val in ("unread", "naolido"):
+                clauses.append("e.is_read = 0")
+            elif val in ("read", "lido"):
+                clauses.append("e.is_read = 1")
+            elif val in ("starred", "fav", "favorito"):
+                clauses.append("e.is_starred = 1")
+            elif val == "dmarc":
+                clauses.append("e.risk_level = 'dmarc'")
+            elif val in ("risk", "suspicious", "suspeito", "phishing"):
+                clauses.append("e.risk_level IN ('critical', 'warning')")
+            elif val in ("today", "hoje"):
+                clauses.append("substr(e.received_at, 1, 10) = ?")
+                params.append(now_utc_str()[:10])
+        elif op == "date" and val in ("today", "hoje"):
+            clauses.append("substr(e.received_at, 1, 10) = ?")
+            params.append(now_utc_str()[:10])
+        elif op == "after":
+            clauses.append("e.received_at >= ?")
+            params.append(val)
+        elif op == "before":
+            clauses.append("e.received_at <= ?")
+            params.append(val + " 23:59:59" if len(val) == 10 else val)
+        return " "
+
+    free_text = _SEARCH_OP_RE.sub(_consume_op, q).strip()
+    if free_text:
+        words = [w for w in re.findall(r"\w+", free_text, flags=re.UNICODE) if w]
+        has_fts = bool(
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='emails_fts'").fetchone()
+        )
+        if words and has_fts:
+            fts_expr = " AND ".join(f'"{w}"*' for w in words[:12])
+            clauses.append("e.id IN (SELECT email_id FROM emails_fts WHERE emails_fts MATCH ?)")
+            params.append(fts_expr)
+        else:
+            like = f"%{free_text.lower()}%"
+            clauses.append(
+                "(lower(e.subject) LIKE ? OR lower(e.sender) LIKE ? OR lower(e.recipient) LIKE ? OR lower(e.cc) LIKE ? OR lower(e.body_text) LIKE ?)"
+            )
+            params.extend([like, like, like, like, like])
+
+    if not clauses:
+        return "", []
+    return " AND " + " AND ".join(clauses), params
 
 
 def init_db(db_path: Path | None = None) -> None:

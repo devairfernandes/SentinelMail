@@ -428,6 +428,46 @@ class TestSentinelMail(unittest.TestCase):
             )
             self.assertEqual(blocked_r.status_code, 429)
 
+    def test_fts5_search_and_gmail_operators(self):
+        self._login()
+        self.client.post(
+            "/api/inbound",
+            headers={"X-Webhook-Secret": "test-webhook-secret"},
+            json={
+                "sender": "Maria Silva <maria@empresa.com>",
+                "recipient": "admin@sentineldns.net",
+                "subject": "Currículo Geração Emprego",
+                "text": "Segue documento em anexo para vaga de tecnologia.",
+                "attachments": [{"filename": "cv.pdf", "content_type": "application/pdf", "data": "dGVzdA=="}],
+            },
+        )
+        self.client.post(
+            "/api/inbound",
+            headers={"X-Webhook-Secret": "test-webhook-secret"},
+            json={
+                "sender": "pedro@outro.com",
+                "recipient": "admin@sentineldns.net",
+                "subject": "Aviso simples",
+                "text": "Mensagem sem arquivo.",
+            },
+        )
+
+        # 1. Diacritic-insensitive FTS5 prefix query ("geracao" matches "Geração")
+        r_fts = self.client.get("/api/emails?folder=inbox&q=geracao")
+        self.assertEqual(r_fts.status_code, 200)
+        self.assertEqual(len(r_fts.json()), 1)
+        self.assertIn("Geração", r_fts.json()[0]["subject"])
+
+        # 2. Combined operator + FTS ("from:maria has:attachment is:unread tecnologia")
+        r_ops = self.client.get("/api/emails?folder=inbox&q=from:maria+has:attachment+is:unread+tecnologia")
+        self.assertEqual(r_ops.status_code, 200)
+        self.assertEqual(len(r_ops.json()), 1)
+
+        # 3. has:attachment excludes message without attachment
+        r_att = self.client.get("/api/emails?folder=inbox&q=has:attachment")
+        self.assertEqual(len(r_att.json()), 1)
+        self.assertEqual(r_att.json()[0]["subject"], "Currículo Geração Emprego")
+
 
 if __name__ == "__main__":
     unittest.main()

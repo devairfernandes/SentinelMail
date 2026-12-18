@@ -776,9 +776,27 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       --danger: #ef4444;
       --violet: #a855f7;
       --text: #f1f5f9;
+      --head-text: #ffffff;
       --muted: #94a3b8;
       --dim: #64748b;
+      --sb-w: 264px;
+      --list-w: 390px;
       --ease: cubic-bezier(0.32, 0.72, 0, 1);
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f7fb;
+      --sidebar: #eef2f8;
+      --list: #ffffff;
+      --surface: #ffffff;
+      --surface-elev: #f8fafc;
+      --border: rgba(15, 23, 42, 0.085);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text: #0f172a;
+      --head-text: #0f172a;
+      --muted: #475569;
+      --dim: #64748b;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
     html, body { height: 100%; background: var(--bg); color: var(--text); overflow: hidden; -webkit-font-smoothing: antialiased; }
@@ -806,7 +824,28 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     /* App Shell */
-    .shell { display: grid; grid-template-columns: 264px 390px 1fr; height: 100vh; width: 100vw; }
+    .shell { display: grid; grid-template-columns: var(--sb-w) var(--list-w) 1fr; height: 100vh; width: 100vw; transition: grid-template-columns 0.18s var(--ease-out); }
+    .shell.resizing { transition: none; user-select: none; }
+    .shell.sb-collapsed { --sb-w: 64px; }
+    .shell.sb-collapsed .brand-title #brandTitleText,
+    .shell.sb-collapsed #cmdTopBtn,
+    .shell.sb-collapsed #mailboxQuickSelect,
+    .shell.sb-collapsed #syncBtn,
+    .shell.sb-collapsed #notifBtn,
+    .shell.sb-collapsed .compose-lbl,
+    .shell.sb-collapsed .section-lbl,
+    .shell.sb-collapsed .nav-txt,
+    .shell.sb-collapsed .nav-item > span:last-child:not(.nav-item-left),
+    .shell.sb-collapsed .sb-extra-sec,
+    .shell.sb-collapsed #userInfoBox,
+    .shell.sb-collapsed .sb-foot-extra { display: none !important; }
+    .shell.sb-collapsed .sb-top { padding: 12px 8px; align-items: center; }
+    .shell.sb-collapsed .brand-bar { flex-direction: column; gap: 6px; }
+    .shell.sb-collapsed .sb-compose-grid { display: flex !important; width: 100%; justify-content: center; }
+    .shell.sb-collapsed .sb-compose-grid .btn-primary { width: 42px; height: 38px; padding: 0; }
+    .shell.sb-collapsed .nav-item { justify-content: center; padding: 9px 0; }
+    .shell.sb-collapsed .nav-item-left { gap: 0; justify-content: center; }
+    .shell.sb-collapsed .sb-foot { flex-direction: column; padding: 8px 6px; gap: 6px; }
 
     /* 3-Zone Sidebar (Pinned Top + Scrollable Middle + Pinned Bottom) */
     .sidebar {
@@ -841,8 +880,11 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
     .btn {
       border: 1px solid transparent; border-radius: 8.5px; padding: 7.5px 12px; font-size: 12.5px; font-weight: 600;
       cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6.5px;
-      text-decoration: none; color: var(--text); transition: all 0.18s var(--ease); white-space: nowrap;
+      text-decoration: none; color: var(--text);
+      transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out), color 0.15s var(--ease-out), transform 0.12s var(--ease-out), opacity 0.15s var(--ease-out);
+      white-space: nowrap;
     }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
     .btn svg { width: 14.5px; height: 14.5px; flex-shrink: 0; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary {
@@ -1127,7 +1169,133 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
     .mobile-back-btn { display: none; }
     .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 35; }
 
+    /* Top Slim Loading Bar */
+    .top-progress {
+      position: fixed; top: 0; left: 0; height: 2px; width: 0%; z-index: 3000;
+      background: linear-gradient(90deg, var(--accent), var(--emerald));
+      opacity: 0; pointer-events: none; transition: width 0.22s linear, opacity 0.18s ease;
+    }
+    .top-progress.active { opacity: 1; width: 72%; }
+    .top-progress.done { opacity: 0; width: 100%; }
+
+    /* Resizable List Pane Handle */
+    .list-pane { position: relative; }
+    .pane-resizer {
+      position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; cursor: col-resize; z-index: 25;
+      background: transparent; transition: background-color 0.15s ease;
+    }
+    .pane-resizer:hover, .pane-resizer.dragging { background: rgba(56, 189, 248, 0.45); }
+
+    /* Quick Filter Chips & Search Highlight */
+    .filter-chips {
+      display: flex; gap: 5px; overflow-x: auto; padding-bottom: 1px; scrollbar-width: none;
+    }
+    .filter-chips::-webkit-scrollbar { display: none; }
+    .f-chip {
+      background: rgba(255,255,255,0.03); border: 1px solid var(--border); color: var(--muted);
+      border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4.5px; white-space: nowrap;
+      transition: background-color 0.14s var(--ease-out), border-color 0.14s var(--ease-out), color 0.14s var(--ease-out), transform 0.1s var(--ease-out);
+    }
+    .f-chip:hover { border-color: var(--border-strong); color: var(--text); }
+    .f-chip:active { transform: scale(0.96); }
+    .f-chip.active { background: rgba(56,189,248,0.14); border-color: rgba(56,189,248,0.42); color: var(--accent); }
+    mark.hl {
+      background: rgba(250, 204, 21, 0.24); color: inherit; border-radius: 3px; padding: 0 2px; font-weight: 700;
+    }
+
+    /* Compact Density Mode */
+    body.compact-list .email-row { padding: 7px 12px; grid-template-columns: 16px 26px 1fr; gap: 8px; align-items: center; }
+    body.compact-list .avatar { width: 26px; height: 26px; border-radius: 7px; font-size: 10px; }
+    body.compact-list .email-snip { display: none; }
+    body.compact-list .email-main { gap: 1px; }
+
+    /* Modern Card-Style Reading Header & Thread Accordion */
+    .sender-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 10px 13px; border-radius: 12px; background: rgba(255,255,255,0.025); border: 1px solid var(--border);
+    }
+    .sender-card-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .sender-av-lg {
+      width: 40px; height: 40px; border-radius: 11px; font-size: 13.5px; font-weight: 800;
+      display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.25);
+    }
+    .addr-chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 1.5px 7px; border-radius: 6px;
+      background: rgba(255,255,255,0.05); border: 1px solid var(--border); color: var(--muted);
+      font-family: 'JetBrains Mono', monospace; font-size: 11px; cursor: pointer;
+      transition: border-color 0.14s ease, color 0.14s ease;
+    }
+    .addr-chip:hover { border-color: var(--accent); color: var(--text); }
+    .thread-acc { margin: 10px 22px 0; display: flex; flex-direction: column; gap: 6px; }
+    .thread-item {
+      border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,0.02); overflow: hidden;
+    }
+    .thread-item.current { border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.05); }
+    .thread-item-head {
+      padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      cursor: pointer; font-size: 12px;
+    }
+    .thread-item-body {
+      display: none; padding: 10px 12px; border-top: 1px solid var(--border);
+      font-size: 12px; color: var(--muted); white-space: pre-wrap; line-height: 1.55;
+    }
+    .thread-item.expanded .thread-item-body { display: block; }
+
+    /* Popover Smooth Entrance */
+    .more-menu { transform-origin: top left; animation: popIn 0.14s var(--ease-out); }
+    @keyframes popIn { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+
+    /* Light Mode Precision Overrides */
+    html[data-theme="light"] .brand-title,
+    html[data-theme="light"] .ov-stat-val,
+    html[data-theme="light"] .ov-act strong,
+    html[data-theme="light"] .email-row.unread .email-peer-name,
+    html[data-theme="light"] .email-row.unread .email-subj-text,
+    html[data-theme="light"] .att-name,
+    html[data-theme="light"] h2,
+    html[data-theme="light"] #folderTitleLbl { color: #0f172a !important; }
+    html[data-theme="light"] .email-peer-name,
+    html[data-theme="light"] .email-subj-text,
+    html[data-theme="light"] .btn-ghost,
+    html[data-theme="light"] .nav-item:hover,
+    html[data-theme="light"] .nav-item.active,
+    html[data-theme="light"] .mbox-switcher,
+    html[data-theme="light"] .cmd-item { color: #1e293b !important; }
+    html[data-theme="light"] .search-wrap,
+    html[data-theme="light"] .seg-pills,
+    html[data-theme="light"] .modal input:not([type="checkbox"]):not([type="color"]),
+    html[data-theme="light"] .modal select,
+    html[data-theme="light"] .modal textarea,
+    html[data-theme="light"] .dark-sel { background: #f8fafc; color: #0f172a; border-color: rgba(15,23,42,0.16); }
+    html[data-theme="light"] .search-wrap input { color: #0f172a; }
+    html[data-theme="light"] .seg-pill.active { background: #ffffff; color: #0f172a; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+    html[data-theme="light"] .list-top,
+    html[data-theme="light"] .read-head,
+    html[data-theme="light"] .att-bar,
+    html[data-theme="light"] .sb-foot { background: rgba(241, 245, 249, 0.88); }
+    html[data-theme="light"] .ov-core,
+    html[data-theme="light"] .ov-stat-card,
+    html[data-theme="light"] .ov-act,
+    html[data-theme="light"] .modal,
+    html[data-theme="light"] .more-menu,
+    html[data-theme="light"] .att-card,
+    html[data-theme="light"] .card-row,
+    html[data-theme="light"] .row-hover-acts,
+    html[data-theme="light"] .sender-card { background: #ffffff; box-shadow: 0 2px 10px rgba(15,23,42,0.05); }
+    html[data-theme="light"] .email-row:hover { background: rgba(15,23,42,0.03); }
+    html[data-theme="light"] .email-row.unread { background: rgba(56,189,248,0.05); }
+    html[data-theme="light"] .f-chip,
+    html[data-theme="light"] .addr-chip,
+    html[data-theme="light"] .btn-ghost { background: rgba(15,23,42,0.035); }
+    html[data-theme="light"] .pill-dmarc { color: #047857; background: rgba(16,185,129,0.14); }
+    html[data-theme="light"] .pill-warn { color: #b45309; background: rgba(245,158,11,0.15); }
+    html[data-theme="light"] .pill-crit { color: #b91c1c; background: rgba(239,68,68,0.14); }
+    html[data-theme="light"] .btn-ai { color: #6b21a8; background: rgba(168,85,247,0.12); }
+
     @media (max-width: 1060px) {
+      .pane-resizer { display: none; }
       .shell { grid-template-columns: 1fr; }
       .sidebar {
         position: fixed; left: 0; top: 0; bottom: 0; width: 278px;
@@ -1145,11 +1313,12 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
   </style>
 </head>
 <body>
+  <div id="topProgress" class="top-progress"></div>
   <datalist id="contactsDatalist"></datalist>
   <div id="toastBox" class="toast"></div>
   <div id="drawerBackdrop" class="drawer-backdrop" onclick="toggleMobileDrawer(false)"></div>
 
-  <div class="shell">
+  <div class="shell" id="appShell">
     <!-- 3-ZONE PRECISION SIDEBAR -->
     <aside class="sidebar" id="sidebarEl">
       <div class="sb-top">
@@ -1160,7 +1329,12 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
             </span>
             <span id="brandTitleText">__BRAND_NAME__</span>
           </div>
-          <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="openCommandPalette()" title="Paleta de Comandos (Ctrl+K)">⌘K</button>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <button class="btn btn-ghost" id="cmdTopBtn" style="padding:4px 7px;font-size:11px;" onclick="openCommandPalette()" title="Paleta de Comandos (Ctrl+K)">⌘K</button>
+            <button class="btn btn-ghost btn-icon" style="padding:5px 7px;" onclick="toggleSidebarCollapse()" title="Recolher / Expandir barra lateral ( [ )">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            </button>
+          </div>
         </div>
 
         <!-- Quick Mailbox Switcher Dropdown -->
@@ -1168,10 +1342,10 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
           <option value="">Todas as Caixas</option>
         </select>
 
-        <div style="display:grid;grid-template-columns:1fr auto auto;gap:5px;">
-          <button class="btn btn-primary" onclick="openCompose()">
+        <div class="sb-compose-grid" style="display:grid;grid-template-columns:1fr auto auto;gap:5px;">
+          <button class="btn btn-primary" onclick="openCompose()" title="Escrever nova mensagem (c)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-            <span>Escrever</span>
+            <span class="compose-lbl">Escrever</span>
           </button>
           <button class="btn btn-ghost btn-icon" title="Sincronizar Recebidos (Resend)" onclick="syncInboundNow()" id="syncBtn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
@@ -1186,45 +1360,45 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       <div class="sb-scroll">
         <div>
           <div class="section-lbl"><span>Pastas</span></div>
-          <button class="nav-item active" data-folder="inbox" onclick="setFolder('inbox', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>Caixa de Entrada</span>
+          <button class="nav-item active" data-folder="inbox" title="Caixa de Entrada" onclick="setFolder('inbox', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg><span class="nav-txt">Caixa de Entrada</span></span>
             <span id="cnt-inbox"></span>
           </button>
-          <button class="nav-item" data-folder="starred" onclick="setFolder('starred', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>Favoritos</span>
+          <button class="nav-item" data-folder="starred" title="Favoritos" onclick="setFolder('starred', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span class="nav-txt">Favoritos</span></span>
             <span id="cnt-starred"></span>
           </button>
-          <button class="nav-item" data-folder="drafts" onclick="setFolder('drafts', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>Rascunhos</span>
+          <button class="nav-item" data-folder="drafts" title="Rascunhos" onclick="setFolder('drafts', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg><span class="nav-txt">Rascunhos</span></span>
             <span id="cnt-drafts"></span>
           </button>
-          <button class="nav-item" data-folder="snoozed" onclick="setFolder('snoozed', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>Adiados</span>
+          <button class="nav-item" data-folder="snoozed" title="Adiados" onclick="setFolder('snoozed', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span class="nav-txt">Adiados</span></span>
             <span id="cnt-snoozed"></span>
           </button>
-          <button class="nav-item" data-folder="sent" onclick="setFolder('sent', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>Caixa de Envio</span>
+          <button class="nav-item" data-folder="sent" title="Caixa de Envio" onclick="setFolder('sent', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg><span class="nav-txt">Caixa de Envio</span></span>
             <span id="cnt-sent"></span>
           </button>
-          <button class="nav-item" data-folder="archive" onclick="setFolder('archive', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>Arquivo</span>
+          <button class="nav-item" data-folder="archive" title="Arquivo" onclick="setFolder('archive', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span class="nav-txt">Arquivo</span></span>
             <span id="cnt-archive"></span>
           </button>
-          <button class="nav-item" data-folder="spam" onclick="setFolder('spam', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>Spam</span>
+          <button class="nav-item" data-folder="spam" title="Spam" onclick="setFolder('spam', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span class="nav-txt">Spam</span></span>
             <span id="cnt-spam"></span>
           </button>
-          <button class="nav-item" data-folder="trash" onclick="setFolder('trash', this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>Lixeira</span>
+          <button class="nav-item" data-folder="trash" title="Lixeira" onclick="setFolder('trash', this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><span class="nav-txt">Lixeira</span></span>
             <span id="cnt-trash"></span>
           </button>
-          <button class="nav-item" data-folder="contacts" onclick="openContactsView(this)">
-            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Contatos</span>
+          <button class="nav-item" data-folder="contacts" title="Contatos" onclick="openContactsView(this)">
+            <span class="nav-item-left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="nav-txt">Contatos</span></span>
             <span id="cnt-contacts" class="badge-muted">0</span>
           </button>
         </div>
 
-        <div>
+        <div class="sb-extra-sec">
           <div class="section-lbl">
             <span>Etiquetas</span>
             <button class="btn btn-ghost" style="padding:1px 6px;font-size:11px;" onclick="openAdminModal('labels')" title="Gerenciar etiquetas">+</button>
@@ -1232,7 +1406,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
           <div id="labelsNav"></div>
         </div>
 
-        <div>
+        <div class="sb-extra-sec">
           <div class="section-lbl">
             <span>Caixas &amp; Domínios</span>
             <button class="btn btn-ghost" style="padding:2px 7px;font-size:10.5px;" onclick="openAdminModal('mailboxes')">Gerir</button>
@@ -1248,10 +1422,13 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
           <span id="userInfoBox" style="overflow:hidden;text-overflow:ellipsis;">Perfil</span>
         </button>
-        <button class="btn btn-ghost btn-icon" title="Configurações Gerais" onclick="openAdminModal('mailboxes')">
+        <button class="btn btn-ghost btn-icon" id="themeToggleBtn" title="Alternar Tema Claro / Escuro" onclick="toggleUiTheme()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+        <button class="btn btn-ghost btn-icon sb-foot-extra" title="Configurações Gerais" onclick="openAdminModal('mailboxes')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <button class="btn btn-ghost btn-icon" title="Atalhos (?)" onclick="openShortcutsModal()">?</button>
+        <button class="btn btn-ghost btn-icon sb-foot-extra" title="Atalhos (?)" onclick="openShortcutsModal()">?</button>
         <button class="btn btn-ghost btn-icon" title="Encerrar Sessão" onclick="logout()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
         </button>
@@ -1260,6 +1437,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
 
     <!-- EMAIL LIST PANE -->
     <section class="list-pane">
+      <div class="pane-resizer" id="paneResizer" title="Arraste para redimensionar a lista"></div>
       <div class="list-top">
         <div class="search-row">
           <button class="btn btn-ghost btn-icon mobile-menu-btn" onclick="toggleMobileDrawer(true)">
@@ -1267,11 +1445,26 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
           </button>
           <div class="search-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="searchInput" placeholder="Buscar ( / ) assunto, remetente, texto..." oninput="loadEmails()">
+            <input type="text" id="searchInput" placeholder="Buscar ( / ) ou from:, has:attachment, is:unread..." oninput="onSearchInput()">
+            <button type="button" id="clearSearchBtn" style="display:none;background:none;border:none;color:var(--dim);cursor:pointer;font-size:12px;padding:0 2px;" onclick="clearSearchQuery()" title="Limpar busca">✕</button>
           </div>
+          <button class="btn btn-ghost btn-icon" id="densityBtn" onclick="toggleListDensity()" title="Alternar densidade Confortável / Compacta">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
           <button class="btn btn-ghost btn-icon" onclick="refreshAll()" title="Atualizar lista">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
           </button>
+        </div>
+
+        <div class="filter-chips" id="quickFilterChips">
+          <button type="button" class="f-chip" data-tok="has:attachment" onclick="toggleSearchToken('has:attachment')">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            Com anexo
+          </button>
+          <button type="button" class="f-chip" data-tok="is:dmarc" onclick="toggleSearchToken('is:dmarc')">DMARC</button>
+          <button type="button" class="f-chip" data-tok="is:risk" onclick="toggleSearchToken('is:risk')">Suspeitos</button>
+          <button type="button" class="f-chip" data-tok="is:starred" onclick="toggleSearchToken('is:starred')">Favoritos</button>
+          <button type="button" class="f-chip" data-tok="is:today" onclick="toggleSearchToken('is:today')">Hoje</button>
         </div>
 
         <div class="list-subbar">
@@ -1663,7 +1856,178 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       toast(perm === 'granted' ? 'Alertas nativos ativados!' : 'Permissão de notificação negada.');
     }
 
+    let searchDebounceTimer = null;
+
+    function startProgress() {
+      const bar = document.getElementById('topProgress');
+      if (!bar) return;
+      bar.classList.remove('done');
+      bar.classList.add('active');
+    }
+
+    function doneProgress() {
+      const bar = document.getElementById('topProgress');
+      if (!bar) return;
+      bar.classList.remove('active');
+      bar.classList.add('done');
+      setTimeout(() => bar.classList.remove('done'), 220);
+    }
+
+    function applyUiTheme(theme) {
+      const t = theme === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+      localStorage.setItem('sm_ui_theme', t);
+      const btn = document.getElementById('themeToggleBtn');
+      if (btn) {
+        btn.innerHTML = t === 'light'
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+      }
+    }
+
+    function toggleUiTheme() {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      const next = cur === 'light' ? 'dark' : 'light';
+      applyUiTheme(next);
+      toast(next === 'light' ? 'Tema Claro ativado.' : 'Tema Escuro ativado.');
+    }
+
+    function toggleSidebarCollapse() {
+      const sh = document.getElementById('appShell');
+      if (!sh) return;
+      const collapsed = sh.classList.toggle('sb-collapsed');
+      localStorage.setItem('sm_sb_collapsed', collapsed ? '1' : '0');
+    }
+
+    function toggleListDensity() {
+      const compact = document.body.classList.toggle('compact-list');
+      localStorage.setItem('sm_list_compact', compact ? '1' : '0');
+      toast(compact ? 'Densidade Compacta ativada.' : 'Densidade Confortável ativada.');
+    }
+
+    function restoreUiPreferences() {
+      applyUiTheme(localStorage.getItem('sm_ui_theme') || 'dark');
+      if (localStorage.getItem('sm_sb_collapsed') === '1') {
+        document.getElementById('appShell')?.classList.add('sb-collapsed');
+      }
+      if (localStorage.getItem('sm_list_compact') === '1') {
+        document.body.classList.add('compact-list');
+      }
+      const savedW = parseInt(localStorage.getItem('sm_list_width') || '', 10);
+      if (savedW >= 280 && savedW <= 640) {
+        document.documentElement.style.setProperty('--list-w', savedW + 'px');
+      }
+    }
+
+    function initPaneResizer() {
+      const handle = document.getElementById('paneResizer');
+      const shell = document.getElementById('appShell');
+      if (!handle || !shell) return;
+      let dragging = false;
+      handle.addEventListener('mousedown', (ev) => {
+        if (window.innerWidth <= 1060) return;
+        dragging = true;
+        handle.classList.add('dragging');
+        shell.classList.add('resizing');
+        ev.preventDefault();
+      });
+      window.addEventListener('mousemove', (ev) => {
+        if (!dragging) return;
+        const sbW = document.getElementById('sidebarEl')?.getBoundingClientRect().width || 264;
+        const newW = Math.max(280, Math.min(640, Math.round(ev.clientX - sbW)));
+        document.documentElement.style.setProperty('--list-w', newW + 'px');
+      });
+      window.addEventListener('mouseup', () => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove('dragging');
+        shell.classList.remove('resizing');
+        const curW = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--list-w'), 10);
+        if (curW >= 280 && curW <= 640) localStorage.setItem('sm_list_width', String(curW));
+      });
+    }
+
+    function syncFilterChipsUi() {
+      const inp = document.getElementById('searchInput');
+      const val = (inp?.value || '').trim();
+      const clr = document.getElementById('clearSearchBtn');
+      if (clr) clr.style.display = val ? 'inline-block' : 'none';
+      const low = val.toLowerCase();
+      document.querySelectorAll('#quickFilterChips .f-chip').forEach(btn => {
+        const tok = (btn.dataset.tok || '').toLowerCase();
+        btn.classList.toggle('active', Boolean(tok && low.split(/\s+/).includes(tok)));
+      });
+    }
+
+    function onSearchInput() {
+      syncFilterChipsUi();
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => loadEmails(), 160);
+    }
+
+    function clearSearchQuery() {
+      const inp = document.getElementById('searchInput');
+      if (!inp) return;
+      inp.value = '';
+      syncFilterChipsUi();
+      loadEmails();
+    }
+
+    function toggleSearchToken(token) {
+      const inp = document.getElementById('searchInput');
+      if (!inp) return;
+      const parts = inp.value.trim().split(/\s+/).filter(Boolean);
+      const idx = parts.findIndex(p => p.toLowerCase() === token.toLowerCase());
+      if (idx >= 0) parts.splice(idx, 1);
+      else parts.push(token);
+      inp.value = parts.join(' ');
+      syncFilterChipsUi();
+      loadEmails();
+    }
+
+    function getHighlightTerms() {
+      const raw = (document.getElementById('searchInput')?.value || '').trim();
+      if (!raw) return [];
+      const stripped = raw.replace(/\b(?:from|to|subject|has|is|after|before|date):(?:"[^"]+"|\S+)/gi, ' ').trim();
+      return stripped.split(/\s+/).map(w => w.trim()).filter(w => w.length >= 2).slice(0, 5);
+    }
+
+    function hlMatch(text, terms) {
+      const safe = esc(text);
+      if (!terms || !terms.length || !safe) return safe;
+      const escapedTerms = terms.map(t => esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean);
+      if (!escapedTerms.length) return safe;
+      const rx = new RegExp(`(${escapedTerms.join('|')})`, 'gi');
+      return safe.replace(rx, '<mark class="hl">$1</mark>');
+    }
+
+    function parseAddressList(raw) {
+      if (!raw) return [];
+      return String(raw).split(',').map(part => {
+        const s = part.trim();
+        if (!s) return null;
+        const m = s.match(/^(.*?)<([^>]+)>$/);
+        if (m) {
+          const nm = m[1].trim().replace(/^["']|["']$/g, '');
+          const em = m[2].trim();
+          return { name: nm || em, email: em };
+        }
+        return { name: s, email: s };
+      }).filter(Boolean);
+    }
+
+    function copyEmailAddr(addr) {
+      if (!addr) return;
+      navigator.clipboard?.writeText(addr).then(() => toast(`Copiado: ${addr}`)).catch(() => {});
+    }
+
+    function toggleThreadItem(itemEl) {
+      if (itemEl) itemEl.classList.toggle('expanded');
+    }
+
     async function init() {
+      restoreUiPreferences();
+      initPaneResizer();
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
@@ -1890,12 +2254,16 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
 
     async function loadEmails(preserveScroll = false) {
       if (currentFolder === 'contacts') return;
-      const q = encodeURIComponent(document.getElementById('searchInput').value.trim());
+      startProgress();
+      const rawQ = document.getElementById('searchInput').value.trim();
+      const q = encodeURIComponent(rawQ);
       const unread = document.getElementById('unreadOnlyChk').checked ? '1' : '0';
       const url = `/api/emails?mailbox_id=${encodeURIComponent(currentMailboxId)}&folder=${encodeURIComponent(currentFolder)}&label=${encodeURIComponent(currentLabelId)}&q=${q}&unread=${unread}`;
       const res = await fetch(url);
+      doneProgress();
       if (!res.ok) return;
       emails = await res.json();
+      const hlTerms = getHighlightTerms();
       const list = document.getElementById('emailList');
       const prevScroll = list.scrollTop;
 
@@ -1949,7 +2317,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
               <div class="email-top">
                 <span class="email-peer-name">
                   ${!e.is_read ? '<span class="unread-dot"></span>' : ''}
-                  ${esc(peerDisplay)}
+                  ${hlMatch(peerDisplay, hlTerms)}
                   ${e.thread_count > 1 ? `<span class="thread-pill">${e.thread_count}</span>` : ''}
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
@@ -1962,9 +2330,9 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
                 ${secBadge}
                 ${lblChips}
                 ${e.folder === 'drafts' ? '<span class="pill pill-warn">Rascunho</span>' : ''}
-                <span class="email-subj-text">${esc(e.subject || '(Sem assunto)')}</span>
+                <span class="email-subj-text">${hlMatch(e.subject || '(Sem assunto)', hlTerms)}</span>
               </div>
-              <div class="email-snip">${esc((e.body_text || '').slice(0, 95))}</div>
+              <div class="email-snip">${hlMatch((e.body_text || '').slice(0, 95), hlTerms)}</div>
             </div>
             <div class="row-hover-acts" onclick="event.stopPropagation()">
               <button type="button" class="row-act-btn" title="${e.is_read ? 'Marcar como não lido' : 'Marcar como lido'}" onclick="quickRowAction(event, '${esc(e.id)}', {is_read: ${e.is_read ? 0 : 1}})">
@@ -2124,13 +2492,28 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
 
       const siblings = e.thread_messages || [];
       const threadHtml = siblings.length > 1 ? `
-        <div class="thread-bar">
-          <span>Conversa (${siblings.length}):</span>
-          ${siblings.map((s, idx) => `
-            <button class="btn btn-ghost" style="padding:2px 8px;font-size:11px;${s.id === e.id ? 'border-color:var(--accent);color:#fff;' : ''}" onclick="openEmail('${esc(s.id)}')">
-              #${idx + 1} ${s.folder === 'sent' ? 'Enviado' : 'Entrada'} • ${esc(fmtDate(s.received_at))}
-            </button>
-          `).join('')}
+        <div class="thread-acc">
+          <div style="font-size:11px;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:0.06em;">Histórico da Conversa (${siblings.length} mensagens)</div>
+          ${siblings.map((s, idx) => {
+            const sav = avatarInfo(s.sender || '');
+            const isCur = s.id === e.id;
+            return `
+              <div class="thread-item ${isCur ? 'current' : ''}">
+                <div class="thread-item-head" onclick="toggleThreadItem(this.parentElement)">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <span class="mono" style="font-size:10.5px;color:var(--accent);font-weight:700;">#${idx + 1}</span>
+                    <strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(sav.cleanName)}</strong>
+                    <span class="pill" style="background:rgba(255,255,255,0.06);color:var(--muted);">${s.folder === 'sent' ? 'Enviado' : 'Entrada'}</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                    <span class="mono" style="font-size:11px;color:var(--dim);">${esc(fmtDate(s.received_at))}</span>
+                    ${!isCur ? `<button type="button" class="btn btn-ghost" style="padding:2px 7px;font-size:10.5px;" onclick="event.stopPropagation();openEmail('${esc(s.id)}')">Abrir</button>` : '<span class="pill pill-dmarc">Atual</span>'}
+                  </div>
+                </div>
+                <div class="thread-item-body">${esc(s.snippet || '(Sem prévia de texto)')}</div>
+              </div>
+            `;
+          }).join('')}
         </div>
       ` : '';
 
@@ -2144,25 +2527,50 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
         `<option value="${esc(l.id)}">${curLbls.includes(l.id) ? '✓ ' : '+ '}${esc(l.name)}</option>`
       ).join('');
 
+      const sndAv = avatarInfo(e.sender || '(desconhecido)');
+      const fromParsed = parseAddressList(e.sender)[0] || { name: sndAv.cleanName, email: e.sender || '' };
+      const toChips = parseAddressList(e.recipient).map(a =>
+        `<span class="addr-chip" title="Clique para copiar ${esc(a.email)}" onclick="copyEmailAddr('${esc(a.email)}')">${esc(a.email)}</span>`
+      ).join(' ');
+      const ccChips = e.cc ? parseAddressList(e.cc).map(a =>
+        `<span class="addr-chip" title="Clique para copiar ${esc(a.email)}" onclick="copyEmailAddr('${esc(a.email)}')">${esc(a.email)}</span>`
+      ).join(' ') : '';
+
+      let statusPill = '<span class="pill pill-dmarc">Verificado</span>';
+      if (e.risk_level === 'critical') statusPill = '<span class="pill pill-crit">Risco Alto</span>';
+      else if (e.risk_level === 'warning') statusPill = '<span class="pill pill-warn">Suspeito</span>';
+      else if (e.risk_level === 'dmarc') statusPill = '<span class="pill pill-dmarc">Relatório DMARC</span>';
+
       const pane = document.getElementById('readPane');
       pane.innerHTML = `
         <div class="read-head">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
-            <div style="min-width:0;">
-              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-                <button class="btn btn-ghost mobile-back-btn" onclick="closeMobileReadPane()">← Voltar</button>
-                <h2 style="font-size:17.5px;font-weight:800;letter-spacing:-0.02em;line-height:1.3;color:#fff;">${esc(e.subject || '(Sem assunto)')}</h2>
-              </div>
-              <div style="font-size:12px;color:var(--muted);line-height:1.5;">
-                De: <strong style="color:#f1f5f9;">${esc(e.sender)}</strong> • Para: <span style="color:#cbd5e1;">${esc(e.recipient)}</span>
-                ${e.cc ? ` • CC: <span style="color:#cbd5e1;">${esc(e.cc)}</span>` : ''}
-              </div>
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <button class="btn btn-ghost mobile-back-btn" onclick="closeMobileReadPane()">← Voltar</button>
+              <h2 style="font-size:17.5px;font-weight:800;letter-spacing:-0.02em;line-height:1.3;color:var(--head-text);">${esc(e.subject || '(Sem assunto)')}</h2>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
               <button class="btn btn-ghost" onclick="toggleReaderTheme()" title="Alternar fundo claro/escuro do e-mail">${darkReaderFrame ? 'Fundo Claro' : 'Fundo Escuro'}</button>
               <button class="btn btn-ghost btn-icon" onclick="selectedEmail=null;renderWorkspaceOverview();loadEmails(true);" title="Fechar leitura">✕</button>
-              <span class="mono" style="font-size:11px;color:var(--dim);">${esc(fmtDate(e.received_at))}</span>
             </div>
+          </div>
+
+          <div class="sender-card">
+            <div class="sender-card-left">
+              <div class="sender-av-lg" style="background:${sndAv.bg};">${esc(sndAv.initials)}</div>
+              <div style="min-width:0;display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                  <strong style="font-size:13.5px;color:var(--head-text);">${esc(fromParsed.name)}</strong>
+                  ${fromParsed.email ? `<span class="addr-chip" title="Clique para copiar ${esc(fromParsed.email)}" onclick="copyEmailAddr('${esc(fromParsed.email)}')">${esc(fromParsed.email)}</span>` : ''}
+                  ${statusPill}
+                </div>
+                <div style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                  <span>Para:</span> ${toChips || '—'}
+                  ${ccChips ? `<span style="margin-left:4px;">• CC:</span> ${ccChips}` : ''}
+                </div>
+              </div>
+            </div>
+            <span class="mono" style="font-size:11px;color:var(--dim);white-space:nowrap;">${esc(fmtDate(e.received_at))}</span>
           </div>
 
           <div class="read-actions">
@@ -2854,6 +3262,7 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       if (document.querySelector('.modal-bg.open')) return;
 
       if (ev.key === 'c') { ev.preventDefault(); openCompose(); }
+      else if (ev.key === '[') { ev.preventDefault(); toggleSidebarCollapse(); }
       else if (ev.key === '/') { ev.preventDefault(); document.getElementById('searchInput').focus(); }
       else if (ev.key === '?') { ev.preventDefault(); openShortcutsModal(); }
       else if (ev.key === 'r' && selectedEmail) { ev.preventDefault(); replySelected(false); }
