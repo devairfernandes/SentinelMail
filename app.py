@@ -705,7 +705,7 @@ async def api_emails(request: Request):
         sql = f"""
             SELECT e.id, e.mailbox_id, e.folder, e.sender, e.recipient, e.cc, e.subject,
                    e.thread_key, substr(e.body_text, 1, 160) AS body_text, e.attachments_json,
-                   e.labels_json, e.risk_score, e.risk_level, e.is_read, e.is_starred, e.received_at,
+                   e.labels_json, e.risk_score, e.risk_level, e.ai_category, e.is_read, e.is_starred, e.received_at,
                    (SELECT COUNT(*) FROM emails t WHERE t.thread_key = e.thread_key AND t.thread_key != '' AND t.mailbox_id = e.mailbox_id AND t.folder != 'trash') AS thread_count
             FROM emails e
             {where_clause}
@@ -764,7 +764,17 @@ async def api_email_detail(request: Request):
             if "is_starred" in body:
                 conn.execute("UPDATE emails SET is_starred = ? WHERE id = ?", (1 if body["is_starred"] else 0, email_id))
             if body.get("folder") in db.VALID_FOLDERS:
-                conn.execute("UPDATE emails SET folder = ? WHERE id = ?", (body["folder"], email_id))
+                new_folder = body["folder"]
+                old_folder = row["folder"]
+                conn.execute("UPDATE emails SET folder = ? WHERE id = ?", (new_folder, email_id))
+                if old_folder != new_folder and new_folder in ("spam", "inbox"):
+                    import shield_ai
+
+                    sample = f"{row['subject']}\n{row['sender']}\n{(row['body_text'] or '')[:2000]}"
+                    if new_folder == "spam":
+                        shield_ai.bayes_shield.train(conn, sample, "spam")
+                    elif old_folder == "spam" and new_folder == "inbox":
+                        shield_ai.bayes_shield.train(conn, sample, "ham")
             if "labels" in body and isinstance(body["labels"], list):
                 clean_lbls = [str(x) for x in body["labels"] if x]
                 conn.execute("UPDATE emails SET labels_json = ? WHERE id = ?", (json.dumps(clean_lbls), email_id))
@@ -794,6 +804,10 @@ async def api_block_sender_from_email(request: Request):
             return JSONResponse({"error": "Remetente inválido."}, status_code=400)
 
         db.upsert_contact(conn, row["sender"], source="blocked", blocked=1)
+        import shield_ai
+
+        sample = f"{row['subject']}\n{row['sender']}\n{(row['body_text'] or '')[:2000]}"
+        shield_ai.bayes_shield.train(conn, sample, "spam")
         allowed_ids = [m["id"] for m in db.list_accessible_mailboxes(conn, user)]
         ph = ",".join("?" for _ in allowed_ids)
         cur = conn.execute(
@@ -856,6 +870,64 @@ async def api_emails_bulk(request: Request):
 
         conn.commit()
         return JSONResponse({"success": True, "affected": len(valid_ids)})
+
+
+async def api_shield_status(request: Request):
+    """Telemetria do Sentinel Shield Local (Bayes + Scanner Estático + ONNX INT8)."""
+    with db.get_conn() as conn:
+        user = _current_user(request, conn)
+        if not user:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        import shield_ai
+
+        return JSONResponse(shield_ai.get_shield_status(conn))
+
+
+async def api_shield_feedback(request: Request):
+    """Treina continuamente o classificador local de Spam/Ham no SQLite."""
+    with db.get_conn() as conn:
+        user = _current_user(request, conn)
+        if not user:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        body = await request.json()
+        email_id = str(body.get("email_id") or "").strip()
+        label = str(body.get("label") or "").strip().lower()
+        if label not in ("spam", "ham"):
+            return JSONResponse({"error": "label deve ser 'spam' ou 'ham'."}, status_code=400)
+        row = conn.execute("SELECT * FROM emails WHERE id = ?", (email_id,)).fetchone()
+        if not row or not db.user_can_access_mailbox(conn, user, row["mailbox_id"]):
+            return JSONResponse({"error": "Not found"}, status_code=404)
+        import shield_ai
+
+        sample = f"{row['subject']}\n{row['sender']}\n{(row['body_text'] or '')[:2200]}"
+        trained_tokens = shield_ai.bayes_shield.train(conn, sample, label)
+        if body.get("move"):
+            target_folder = "spam" if label == "spam" else "inbox"
+            conn.execute("UPDATE emails SET folder = ? WHERE id = ?", (target_folder, email_id))
+        conn.commit()
+        return JSONResponse({"success": True, "label": label, "trained_tokens": trained_tokens})
+
+
+async def api_shield_hashes(request: Request):
+    """Adiciona ou lista hashes SHA-256 bloqueados pelo scanner anti-malware local."""
+    with db.get_conn() as conn:
+        user = _current_user(request, conn)
+        if not user:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        import shield_ai
+
+        if request.method == "GET":
+            shield_ai.bayes_shield._ensure_tables(conn)
+            rows = conn.execute(
+                "SELECT sha256, reason, created_at FROM shield_blocked_hashes ORDER BY created_at DESC LIMIT 200"
+            ).fetchall()
+            return JSONResponse([dict(r) for r in rows])
+        body = await request.json()
+        ok = shield_ai.add_blocked_hash(conn, str(body.get("sha256") or ""), str(body.get("reason") or ""))
+        if not ok:
+            return JSONResponse({"error": "SHA-256 inválido (64 caracteres hexadecimais)."}, status_code=400)
+        conn.commit()
+        return JSONResponse({"success": True})
 
 
 async def api_ai_assist(request: Request):
@@ -1470,6 +1542,9 @@ def create_app() -> Starlette:
         Route("/api/emails/{email_id}/snooze", api_email_snooze, methods=["POST"]),
         Route("/api/emails/{email_id}/block-sender", api_block_sender_from_email, methods=["POST"]),
         Route("/api/ai/assist", api_ai_assist, methods=["POST"]),
+        Route("/api/shield/status", api_shield_status, methods=["GET"]),
+        Route("/api/shield/feedback", api_shield_feedback, methods=["POST"]),
+        Route("/api/shield/hashes", api_shield_hashes, methods=["GET", "POST"]),
         Route("/api/trash/empty", api_empty_trash, methods=["POST"]),
         Route("/api/attachments/{att_id}", api_attachment_download, methods=["GET"]),
         Route("/api/drafts", api_drafts, methods=["POST"]),

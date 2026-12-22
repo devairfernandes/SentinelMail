@@ -1,0 +1,5 @@
+# Dependencias opcionais para a camada semantica ONNX INT8 do Sentinel Shield Local
+# Uso estimado de RAM com modelo quantizado INT8 (ex.: MiniLM / DistilBERT): ~150-220 MB
+onnxruntime>=1.18.0
+tokenizers>=0.19.0
+numpy>=1.26.0

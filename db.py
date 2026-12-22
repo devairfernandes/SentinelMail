@@ -241,6 +241,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("risk_score", "INTEGER NOT NULL DEFAULT 0"),
         ("risk_level", "TEXT NOT NULL DEFAULT 'safe'"),
         ("risk_reasons_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("ai_category", "TEXT NOT NULL DEFAULT 'legitimo'"),
         ("snooze_until", "DATETIME"),
     ]:
         if col_name not in email_cols:
@@ -308,6 +309,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             )
 
     _init_fts_index(conn)
+    import shield_ai
+
+    shield_ai.bayes_shield._ensure_tables(conn)
 
 
 def _init_fts_index(conn: sqlite3.Connection) -> None:
@@ -860,8 +864,11 @@ def store_inbound_email(
         if existing:
             return existing["id"]
 
+    import shield_ai
+
     our_doms = {r[0].lower() for r in conn.execute("SELECT hostname FROM domains").fetchall()}
     has_dmarc = any(str(a.get("filename", "")).lower().endswith((".xml", ".zip", ".gz")) for a in (attachments or []))
+    blocked_hashes = shield_ai.get_blocked_hashes(conn)
     sec = security_ai.analyze_email_security(
         sender=sender,
         recipient=clean_rcpt,
@@ -871,9 +878,17 @@ def store_inbound_email(
         reply_to=reply_to,
         our_domains=our_doms,
         has_dmarc_attachment=has_dmarc,
+        attachments=attachments,
+        blocked_hashes=blocked_hashes,
+        conn=conn,
     )
     auto_labels = ["lbl_dmarc"] if sec["level"] == "dmarc" else []
-    target_folder = "spam" if is_contact_blocked(conn, sender) else "inbox"
+    recommended = sec.get("recommended_action", "allow")
+    if is_contact_blocked(conn, sender) or sec.get("has_malware") or recommended in ("quarantine", "spam"):
+        target_folder = "spam"
+    else:
+        target_folder = "inbox"
+    ai_category = sec.get("category", "legitimo")
     tkey = security_ai.compute_thread_key(subject)
     eid = str(uuid.uuid4())
     ts = received_at or now_utc_str()
@@ -883,9 +898,9 @@ def store_inbound_email(
         INSERT INTO emails (
             id, mailbox_id, folder, message_id, resend_id, sender, recipient,
             cc, reply_to, in_reply_to, subject, thread_key, body_text, body_html,
-            attachments_json, labels_json, risk_score, risk_level, risk_reasons_json, received_at
+            attachments_json, labels_json, risk_score, risk_level, risk_reasons_json, ai_category, received_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?)
         """,
         (
             eid,
@@ -906,6 +921,7 @@ def store_inbound_email(
             sec["risk_score"],
             sec["level"],
             json.dumps(sec["reasons"], ensure_ascii=False),
+            ai_category,
             ts,
         ),
     )

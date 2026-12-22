@@ -58,8 +58,11 @@ def analyze_email_security(
     reply_to: str = "",
     our_domains: set[str] | None = None,
     has_dmarc_attachment: bool = False,
+    attachments: list[dict[str, Any]] | None = None,
+    blocked_hashes: set[str] | None = None,
+    conn: Any = None,
 ) -> dict[str, Any]:
-    """Analisa sinais de phishing, falsificação de marca (BEC), Reply-To divergente e relatórios DMARC."""
+    """Analisa sinais de phishing, BEC, vírus/malware em anexos, spam via IA local (Bayes/ONNX) e DMARC."""
     disp_name, sender_addr = email.utils.parseaddr(sender or "")
     sender_addr = (sender_addr or "").strip().lower()
     sender_dom = sender_addr.split("@", 1)[1] if "@" in sender_addr else ""
@@ -67,15 +70,10 @@ def analyze_email_security(
     subj = (subject or "").strip()
     owned = {d.lower() for d in (our_domains or set()) if d}
 
-    # 1. Relatórios DMARC oficiais
-    if sender_addr in TRUSTED_DMARC_SENDERS or (
+    # 1. Relatórios DMARC oficiais (sem anexos maliciosos)
+    is_dmarc_candidate = sender_addr in TRUSTED_DMARC_SENDERS or (
         has_dmarc_attachment and re.search(r"report\s+domain\s*:", subj, re.IGNORECASE)
-    ):
-        return {
-            "risk_score": 0,
-            "level": "dmarc",
-            "reasons": ["Relatório autenticado de entregabilidade DMARC."],
-        }
+    )
 
     score = 0
     reasons: list[str] = []
@@ -113,15 +111,39 @@ def analyze_email_security(
         score += 35
         reasons.append("Contém link apontando diretamente para endereço IP numérico.")
 
-    score = min(100, score)
-    if score >= 65:
-        level = "critical"
-    elif score >= 35:
-        level = "warning"
-    else:
-        level = "safe"
+    # 6. Sentinel Shield Local (anexos/vírus + heurísticas extras + Bayes local + ONNX INT8 opcional)
+    import shield_ai
 
-    return {"risk_score": score, "level": level, "reasons": reasons}
+    if is_dmarc_candidate:
+        att_check = shield_ai.scan_attachments(attachments, blocked_hashes=blocked_hashes)
+        if not att_check["has_malware"]:
+            return {
+                "risk_score": 0,
+                "level": "dmarc",
+                "reasons": ["Relatório autenticado de entregabilidade DMARC."],
+                "category": "dmarc",
+                "has_malware": False,
+                "ml_spam_prob": 0.0,
+                "onnx_active": False,
+                "recommended_action": "allow",
+            }
+        score = max(score, att_check["risk_score"])
+        reasons.extend(att_check["findings"])
+
+    return shield_ai.evaluate_email_shield(
+        sender=sender,
+        sender_dom=sender_dom,
+        disp_lower=disp_lower,
+        subject=subj,
+        body_text=body_text,
+        body_html=body_html,
+        owned_domains=owned,
+        base_score=score,
+        base_reasons=reasons,
+        attachments=attachments,
+        blocked_hashes=blocked_hashes,
+        conn=conn,
+    )
 
 
 def extract_zip_from_python_bytes_repr(text: str) -> bytes | None:

@@ -2395,9 +2395,12 @@ APP_TEMPLATE = r"""<!DOCTYPE html>
       const csp = allowRemote
         ? "default-src 'none'; style-src 'unsafe-inline'; img-src data: cid: https: http:; font-src data: https:;"
         : "default-src 'none'; style-src 'unsafe-inline'; img-src data: cid:; font-src data:;";
+      const imgBlockCss = allowRemote
+        ? `img{max-width:100%;height:auto;}`
+        : `img{max-width:100%;height:auto;} img[src^="http" i],img[src^="//"]{display:none !important;}`;
       const themeCss = darkReaderFrame
-        ? `body{background:#0b101c;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;line-height:1.62;word-break:break-word;} a{color:#38bdf8;} blockquote{border-left:3px solid #334155;margin:10px 0;padding-left:12px;color:#94a3b8;}`
-        : `body{background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;line-height:1.62;word-break:break-word;} img{max-width:100%;height:auto;} blockquote{border-left:3px solid #cbd5e1;margin:10px 0;padding-left:12px;color:#475569;}`;
+        ? `body{background:#0b101c;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;line-height:1.62;word-break:break-word;} ${imgBlockCss} a{color:#38bdf8;} blockquote{border-left:3px solid #334155;margin:10px 0;padding-left:12px;color:#94a3b8;}`
+        : `body{background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;line-height:1.62;word-break:break-word;} ${imgBlockCss} blockquote{border-left:3px solid #cbd5e1;margin:10px 0;padding-left:12px;color:#475569;}`;
       return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${themeCss}</style></head><body>${bodyContent}</body></html>`;
     }
 

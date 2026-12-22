@@ -468,6 +468,82 @@ class TestSentinelMail(unittest.TestCase):
         self.assertEqual(len(r_att.json()), 1)
         self.assertEqual(r_att.json()[0]["subject"], "Currículo Geração Emprego")
 
+    def test_local_shield_malware_heuristics_and_online_learning(self):
+        import shield_ai
+
+        self._login()
+
+        # 1. Static malware scanner: double extension, disguised MZ, ZIP payload, Office macro, PDF JS
+        res_ext = shield_ai.scan_attachments([{"filename": "fatura.pdf.exe", "data": b"hello"}])
+        self.assertTrue(res_ext["has_malware"])
+        self.assertGreaterEqual(res_ext["risk_score"], 85)
+
+        res_mz = shield_ai.scan_attachments([{"filename": "comprovante.pdf", "data": b"MZ\x90\x00fake"}])
+        self.assertTrue(res_mz["has_malware"])
+
+        z_exe = io.BytesIO()
+        with zipfile.ZipFile(z_exe, "w") as zf:
+            zf.writestr("boleto.vbs", b"MsgBox 1")
+        self.assertTrue(shield_ai.scan_attachments([{"filename": "docs.zip", "data": z_exe.getvalue()}])["has_malware"])
+
+        z_macro = io.BytesIO()
+        with zipfile.ZipFile(z_macro, "w") as zf:
+            zf.writestr("word/vbaProject.bin", b"macro")
+        self.assertTrue(shield_ai.scan_attachments([{"filename": "contrato.docx", "data": z_macro.getvalue()}])["has_malware"])
+
+        res_pdf = shield_ai.scan_attachments([{"filename": "aviso.pdf", "data": b"%PDF-1.7 /JavaScript (alert(1))"}])
+        self.assertTrue(res_pdf["has_malware"])
+
+        # 2. Inbound disguised malware auto-quarantines to spam
+        msg = EmailMessage()
+        msg["From"] = "atacante@externo.example"
+        msg["To"] = "admin@sentineldns.net"
+        msg["Subject"] = "Boleto atualizado"
+        msg.set_content("Segue arquivo.")
+        msg.add_attachment(b"MZ\x90\x00payload", maintype="application", subtype="pdf", filename="boleto.pdf")
+        r_mal = self.client.post(
+            "/api/inbound",
+            headers={"X-Webhook-Secret": "test-webhook-secret", "Content-Type": "message/rfc822"},
+            content=msg.as_bytes(),
+        )
+        mal_id = r_mal.json()["email_id"]
+        mal_detail = self.client.get(f"/api/emails/{mal_id}").json()
+        self.assertEqual(mal_detail["folder"], "spam")
+        self.assertEqual(mal_detail["risk_level"], "critical")
+        self.assertEqual(mal_detail["ai_category"], "malware")
+
+        # 3. SHA-256 blocklist API
+        bad_payload = b"evil-sample-123"
+        bad_hash = hashlib.sha256(bad_payload).hexdigest()
+        r_hash = self.client.post("/api/shield/hashes", json={"sha256": bad_hash, "reason": "Trojan teste"})
+        self.assertEqual(r_hash.status_code, 200)
+        self.assertTrue(shield_ai.scan_attachments([{"filename": "nota.txt", "data": bad_payload}], blocked_hashes={bad_hash})["has_malware"])
+
+        # 4. Heuristics: typosquatting + spoofed link + PT-BR Pix lure
+        h_score, h_reasons = shield_ai.analyze_heuristics(
+            sender_dom="sent1neldns.net",
+            disp_lower="suporte",
+            subject="Pix bloqueado urgente",
+            body_text="Regularize seu CPF agora.",
+            body_html='<a href="http://evil.example/login">https://banco.com.br</a>',
+            owned_domains={"sentineldns.net"},
+        )
+        self.assertGreaterEqual(h_score, 80)
+        self.assertTrue(any("typosquatting" in r.lower() for r in h_reasons))
+        self.assertTrue(any("mascarado" in r.lower() for r in h_reasons))
+
+        # 5. Shield status & online feedback training
+        r_stat = self.client.get("/api/shield/status")
+        self.assertEqual(r_stat.status_code, 200)
+        self.assertEqual(r_stat.json()["ram_target_mb"], 500)
+        self.assertIn("onnx", r_stat.json())
+
+        r_fb = self.client.post("/api/shield/feedback", json={"email_id": mal_id, "label": "spam"})
+        self.assertEqual(r_fb.status_code, 200)
+        self.assertGreater(r_fb.json()["trained_tokens"], 0)
+        r_stat2 = self.client.get("/api/shield/status").json()
+        self.assertGreaterEqual(r_stat2["bayes"]["learned_spam_docs"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
